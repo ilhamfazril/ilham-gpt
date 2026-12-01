@@ -4,13 +4,17 @@ import type { User } from 'firebase/auth';
 import {
   ArrowUp,
   BarChart3,
-  BookOpen,
+  Camera,
   Check,
   ChevronDown,
   Code2,
   Database,
   Download,
+  FileText,
+  FileUp,
   Globe,
+  ImagePlus,
+  Lightbulb,
   Menu,
   MessageSquarePlus,
   Mic,
@@ -18,14 +22,13 @@ import {
   Moon,
   PanelRightClose,
   PanelRightOpen,
+  PenLine,
   Plus,
   Search,
   SlidersHorizontal,
   Sparkles,
   Square,
   Sun,
-  Trash2,
-  Upload,
   X,
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
@@ -41,7 +44,6 @@ import {
   loadGuestConversations,
   saveGuestConversations,
 } from '@/lib/guest-storage';
-import { getSampleNusantaraDataset } from '@/lib/sample-data';
 import type {
   CanvasArtifact,
   ChatMessage,
@@ -139,13 +141,18 @@ export function IlhamWorkspace() {
   const [dragOver, setDragOver] = useState(false);
   const [guestLoaded, setGuestLoaded] = useState(false);
   const [openPopover, setOpenPopover] = useState<'plus' | 'tools' | 'depth' | null>(null);
+  const [pendingDeleteConv, setPendingDeleteConv] = useState<ConversationItem | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const recognitionRef = useRef<SpeechRecognitionInstanceLike | null>(null);
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const mainScrollRef = useRef<HTMLElement | null>(null);
   const composerToolbarRef = useRef<HTMLDivElement | null>(null);
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressTriggeredRef = useRef(false);
 
   const activeConversation = useMemo(
     () => conversations.find((c) => c.id === activeConvId) ?? null,
@@ -154,10 +161,37 @@ export function IlhamWorkspace() {
 
   const activeMessages = activeConversation?.messages ?? [];
 
+  const cancelLongPressDelete = useCallback(() => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  }, []);
+
+  const startLongPressDelete = useCallback(
+    (conv: ConversationItem) => {
+      cancelLongPressDelete();
+      longPressTriggeredRef.current = false;
+      longPressTimerRef.current = setTimeout(() => {
+        longPressTriggeredRef.current = true;
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          navigator.vibrate(12);
+        }
+        setPendingDeleteConv(conv);
+      }, 480);
+    },
+    [cancelLongPressDelete]
+  );
+
   useEffect(() => {
-    if (!openPopover) return;
+    return () => cancelLongPressDelete();
+  }, [cancelLongPressDelete]);
+
+  useEffect(() => {
+    if (!openPopover && !pendingDeleteConv) return;
     const handleOutside = (event: MouseEvent) => {
       if (
+        openPopover &&
         composerToolbarRef.current &&
         !composerToolbarRef.current.contains(event.target as Node)
       ) {
@@ -165,7 +199,10 @@ export function IlhamWorkspace() {
       }
     };
     const handleEsc = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpenPopover(null);
+      if (event.key === 'Escape') {
+        setOpenPopover(null);
+        setPendingDeleteConv(null);
+      }
     };
     document.addEventListener('mousedown', handleOutside);
     document.addEventListener('keydown', handleEsc);
@@ -173,7 +210,7 @@ export function IlhamWorkspace() {
       document.removeEventListener('mousedown', handleOutside);
       document.removeEventListener('keydown', handleEsc);
     };
-  }, [openPopover]);
+  }, [openPopover, pendingDeleteConv]);
 
   // Initialize theme, pre-warm /api/chat, and restore guest history
   useEffect(() => {
@@ -351,9 +388,11 @@ export function IlhamWorkspace() {
     setCanvasOpen(false);
   };
 
-  // Auto-scroll message thread smoothly
+  // Auto-scroll message thread internally inside <main> without moving page viewport
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const el = mainScrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   }, [activeMessages.length]);
 
   // Auto-resize composer textarea
@@ -558,11 +597,11 @@ export function IlhamWorkspace() {
       return;
     }
 
-    if (
+    const isImage =
       file.type.startsWith('image/') ||
-      file.type === 'application/pdf' ||
-      ext === 'pdf'
-    ) {
+      ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'].includes(ext);
+
+    if (isImage || file.type === 'application/pdf' || ext === 'pdf') {
       const reader = new FileReader();
       reader.onload = () => {
         const result = String(reader.result || '');
@@ -570,9 +609,11 @@ export function IlhamWorkspace() {
         if (base64) {
           setAttachment({
             name: file.name,
-            mimeType: file.type || 'application/pdf',
+            mimeType:
+              file.type ||
+              (isImage ? `image/${ext === 'jpg' ? 'jpeg' : ext || 'png'}` : 'application/pdf'),
             base64Data: base64,
-            previewUrl: file.type.startsWith('image/') ? result : undefined,
+            previewUrl: isImage ? result : undefined,
           });
         }
       };
@@ -912,7 +953,9 @@ export function IlhamWorkspace() {
     modeOverride?: ChatMode,
     datasetOverride?: DatasetAnalysis | null
   ) => {
-    const prompt = (promptOverride ?? inputText).trim();
+    const rawPrompt = (promptOverride ?? inputText).trim();
+    const prompt =
+      rawPrompt || (attachment || textFileContext ? 'Tolong analisis lampiran ini.' : '');
     if (!prompt || isStreaming) return;
 
     const effectiveMode = modeOverride ?? mode;
@@ -1198,28 +1241,6 @@ export function IlhamWorkspace() {
     }
   };
 
-  const handleRunSampleAnalysis = () => {
-    const sample = getSampleNusantaraDataset();
-    setActiveDataset(sample);
-    setMode('analyst');
-    setActiveCanvas(
-      sample.recommendedChart
-        ? {
-            id: `canvas_${Date.now()}`,
-            kind: 'chart',
-            title: sample.name,
-            chart: sample.recommendedChart,
-          }
-        : null
-    );
-    setCanvasOpen(true);
-    sendMessage(
-      'Analisis dataset niaga Nusantara ini: identifikasi wilayah dengan pendapatan tertinggi, tren bulanan, serta buatkan grafik perbandingan dan 3 rekomendasi strategis.',
-      'analyst',
-      sample
-    );
-  };
-
   const handleSaveConnector = async (payload: {
     name: string;
     type: 'rest_api' | 'webhook';
@@ -1318,7 +1339,12 @@ export function IlhamWorkspace() {
                 return (
                   <div
                     key={conv.id}
-                    className={`group flex items-center justify-between gap-1 rounded-lg px-2.5 py-2 text-xs transition-colors ${
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      cancelLongPressDelete();
+                      setPendingDeleteConv(conv);
+                    }}
+                    className={`group flex items-center justify-between gap-1 rounded-lg px-2.5 py-2 text-xs select-none touch-pan-y [-webkit-touch-callout:none] transition-colors ${
                       active
                         ? 'bg-[#d3e3fd] font-medium text-[#041e49] dark:bg-[#004a77] dark:text-[#c2e7ff]'
                         : 'text-slate-700 hover:bg-slate-200/70 dark:text-[#c4c7c5] dark:hover:bg-[#282a2c]'
@@ -1326,18 +1352,26 @@ export function IlhamWorkspace() {
                   >
                     <button
                       type="button"
-                      onClick={() => handleSelectConversation(conv)}
-                      className="min-w-0 flex-1 truncate text-left"
+                      onTouchStart={() => startLongPressDelete(conv)}
+                      onTouchEnd={cancelLongPressDelete}
+                      onTouchMove={cancelLongPressDelete}
+                      onTouchCancel={cancelLongPressDelete}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Delete' || e.key === 'ContextMenu') {
+                          e.preventDefault();
+                          setPendingDeleteConv(conv);
+                        }
+                      }}
+                      onClick={() => {
+                        if (longPressTriggeredRef.current) {
+                          longPressTriggeredRef.current = false;
+                          return;
+                        }
+                        handleSelectConversation(conv);
+                      }}
+                      className="min-w-0 flex-1 select-none [-webkit-touch-callout:none] truncate py-0.5 text-left"
                     >
                       {conv.title}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteConversation(conv)}
-                      aria-label={`Hapus percakapan ${conv.title}`}
-                      className="opacity-0 group-hover:opacity-100 focus:opacity-100 rounded p-1 text-slate-500 hover:text-red-600 dark:text-[#9aa0a6] dark:hover:text-red-400"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 );
@@ -1404,12 +1438,12 @@ export function IlhamWorkspace() {
   const firstName = user?.displayName?.trim().split(/\s+/)[0] || '';
 
   return (
-    <div className="flex h-dvh w-full overflow-hidden bg-white text-[#1f1f1f] dark:bg-[#131314] dark:text-[#e3e3e3]">
+    <div className="fixed inset-0 flex w-full overflow-hidden overscroll-none bg-white text-[#1f1f1f] dark:bg-[#131314] dark:text-[#e3e3e3]">
       {/* Desktop Sidebar */}
       {sidebarOpen && (
         <aside
           aria-label="Navigasi Percakapan"
-          className="hidden md:block w-[264px] shrink-0 border-r border-slate-200/80 dark:border-[#2e3033]"
+          className="hidden md:block w-[264px] shrink-0 overflow-hidden border-r border-slate-200/80 dark:border-[#2e3033]"
         >
           {sidebarContent}
         </aside>
@@ -1429,14 +1463,14 @@ export function IlhamWorkspace() {
       )}
 
       {/* Main Workspace + Optional Split Canvas */}
-      <div className="flex min-w-0 flex-1 overflow-hidden">
+      <div className="flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
         <div
-          className={`flex min-w-0 flex-1 flex-col ${
+          className={`flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${
             canvasOpen ? 'hidden lg:flex lg:w-[52%]' : 'w-full'
           }`}
         >
-          {/* Borderless Gemini-Inspired Header */}
-          <header className="flex items-center justify-between gap-2 px-3 py-2.5 sm:px-5 sm:py-3">
+          {/* Borderless Pinned Header */}
+          <header className="sticky top-0 z-20 flex shrink-0 items-center justify-between gap-2 bg-white/95 px-3 py-2.5 backdrop-blur-sm sm:px-5 sm:py-3 dark:bg-[#131314]/95">
             <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
@@ -1547,7 +1581,8 @@ export function IlhamWorkspace() {
 
           {/* Conversation Canvas Area */}
           <main
-            className={`relative flex-1 overflow-y-auto px-4 sm:px-6 ${
+            ref={mainScrollRef}
+            className={`relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 sm:px-6 ${
               dragOver ? 'ring-2 ring-inset ring-[#1a73e8]' : ''
             }`}
             onDragOver={(e) => {
@@ -1574,57 +1609,67 @@ export function IlhamWorkspace() {
                   </h1>
                 </div>
 
-                {/* Compact Natural Suggestion Chips */}
+                {/* Compact Everyday Quick Action Chips */}
                 <div className="mt-6 flex flex-wrap gap-2 px-1">
                   <button
                     type="button"
-                    onClick={handleRunSampleAnalysis}
+                    onClick={() => {
+                      setMode('chat');
+                      setInputText(
+                        'Tolong bantu buat atau rapikan teks berikut agar lebih rapi dan profesional:\n'
+                      );
+                      textareaRef.current?.focus();
+                    }}
                     className="inline-flex items-center gap-2 rounded-full border border-slate-200/90 bg-[#f8fafc] px-3.5 py-2 text-xs sm:text-sm font-medium text-[#1f1f1f] hover:border-[#1a73e8]/40 hover:bg-[#f0f4f9] dark:border-[#2e3033] dark:bg-[#1e1f20] dark:text-[#e3e3e3] dark:hover:bg-[#282a2c] transition-colors"
                   >
-                    <BarChart3 className="h-3.5 w-3.5 text-[#1a73e8] dark:text-[#8ab4f8]" />
-                    <span>Analisis penjualan Nusantara</span>
+                    <PenLine className="h-3.5 w-3.5 text-[#1a73e8] dark:text-[#8ab4f8]" />
+                    <span>Bantu nulis & rapikan teks</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('chat');
+                      if (!inputText.trim()) {
+                        setInputText(
+                          'Tolong ringkas poin-poin penting dari dokumen atau foto ini.'
+                        );
+                      }
+                      setOpenPopover('plus');
+                    }}
+                    className="inline-flex items-center gap-2 rounded-full border border-slate-200/90 bg-[#f8fafc] px-3.5 py-2 text-xs sm:text-sm font-medium text-[#1f1f1f] hover:border-[#1a73e8]/40 hover:bg-[#f0f4f9] dark:border-[#2e3033] dark:bg-[#1e1f20] dark:text-[#e3e3e3] dark:hover:bg-[#282a2c] transition-colors"
+                  >
+                    <FileText className="h-3.5 w-3.5 text-[#1a73e8] dark:text-[#8ab4f8]" />
+                    <span>Ringkas dokumen / foto</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() =>
                       sendMessage(
-                        'Bantu susun sapaan dan pengenalan bisnis yang sopan dalam Bahasa Jawa Krama serta padanannya dalam Bahasa Sunda.',
-                        'chat'
-                      )
-                    }
-                    className="inline-flex items-center gap-2 rounded-full border border-slate-200/90 bg-[#f8fafc] px-3.5 py-2 text-xs sm:text-sm font-medium text-[#1f1f1f] hover:border-[#1a73e8]/40 hover:bg-[#f0f4f9] dark:border-[#2e3033] dark:bg-[#1e1f20] dark:text-[#e3e3e3] dark:hover:bg-[#282a2c] transition-colors"
-                  >
-                    <BookOpen className="h-3.5 w-3.5 text-[#1a73e8] dark:text-[#8ab4f8]" />
-                    <span>Tulis dalam Jawa Krama</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      sendMessage(
-                        'Rangkum perkembangan terbaru ekosistem AI dan ekonomi digital Indonesia di tahun 2026 lengkap dengan sumber terverifikasi.',
+                        'Rangkum berita dan informasi penting terbaru hari ini di Indonesia dan dunia secara singkat dan terpercaya.',
                         'research'
                       )
                     }
                     className="inline-flex items-center gap-2 rounded-full border border-slate-200/90 bg-[#f8fafc] px-3.5 py-2 text-xs sm:text-sm font-medium text-[#1f1f1f] hover:border-[#1a73e8]/40 hover:bg-[#f0f4f9] dark:border-[#2e3033] dark:bg-[#1e1f20] dark:text-[#e3e3e3] dark:hover:bg-[#282a2c] transition-colors"
                   >
                     <Globe className="h-3.5 w-3.5 text-[#1a73e8] dark:text-[#8ab4f8]" />
-                    <span>Riset ekonomi Indonesia terkini</span>
+                    <span>Cari info terbaru hari ini</span>
                   </button>
 
                   <button
                     type="button"
-                    onClick={() =>
-                      sendMessage(
-                        'Buatkan query PostgreSQL untuk menghitung total pendapatan bulanan per wilayah dan pertumbuhan month-over-month menggunakan CTE dan window function.',
-                        'coder'
-                      )
-                    }
+                    onClick={() => {
+                      setMode('chat');
+                      setInputText(
+                        'Jelaskan dengan bahasa yang sederhana dan mudah dipahami tentang: '
+                      );
+                      textareaRef.current?.focus();
+                    }}
                     className="inline-flex items-center gap-2 rounded-full border border-slate-200/90 bg-[#f8fafc] px-3.5 py-2 text-xs sm:text-sm font-medium text-[#1f1f1f] hover:border-[#1a73e8]/40 hover:bg-[#f0f4f9] dark:border-[#2e3033] dark:bg-[#1e1f20] dark:text-[#e3e3e3] dark:hover:bg-[#282a2c] transition-colors"
                   >
-                    <Code2 className="h-3.5 w-3.5 text-[#1a73e8] dark:text-[#8ab4f8]" />
-                    <span>Buat query SQL analitik</span>
+                    <Lightbulb className="h-3.5 w-3.5 text-[#1a73e8] dark:text-[#8ab4f8]" />
+                    <span>Bantu ide & belajar cepat</span>
                   </button>
                 </div>
               </div>
@@ -1642,21 +1687,44 @@ export function IlhamWorkspace() {
                     setCanvasOpen(true);
                   }}
                 />
-                <div ref={messagesEndRef} />
               </>
             )}
           </main>
 
           {/* Clean Unified Gemini-Style Bottom Composer */}
-          <div className="px-3 pb-3 pt-1.5 sm:px-6 sm:pb-4">
+          <div className="shrink-0 bg-white px-3 pb-3 pt-1.5 sm:px-6 sm:pb-4 dark:bg-[#131314]">
             <div ref={composerToolbarRef} className="relative mx-auto max-w-3xl">
-              {/* Plus Menu Popover (File, Connector, Sample Dataset) */}
+              {/* Plus Menu Popover (Upload Foto, Ambil Kamera, Upload File) */}
               {openPopover === 'plus' && (
                 <div
                   role="menu"
-                  aria-label="Menu lampiran dan sumber data"
-                  className="absolute bottom-full left-0 z-30 mb-2 w-64 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-lg dark:border-[#3c4043] dark:bg-[#1e1f20]"
+                  aria-label="Menu lampiran media dan berkas"
+                  className="absolute bottom-full left-0 z-30 mb-2 w-56 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-lg dark:border-[#3c4043] dark:bg-[#1e1f20]"
                 >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setOpenPopover(null);
+                      photoInputRef.current?.click();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[#1f1f1f] hover:bg-slate-100 dark:text-[#e3e3e3] dark:hover:bg-[#282a2c]"
+                  >
+                    <ImagePlus className="h-4 w-4 text-[#1a73e8] dark:text-[#8ab4f8]" />
+                    <span>Upload Foto</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setOpenPopover(null);
+                      cameraInputRef.current?.click();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[#1f1f1f] hover:bg-slate-100 dark:text-[#e3e3e3] dark:hover:bg-[#282a2c]"
+                  >
+                    <Camera className="h-4 w-4 text-[#1a73e8] dark:text-[#8ab4f8]" />
+                    <span>Ambil Kamera</span>
+                  </button>
                   <button
                     type="button"
                     role="menuitem"
@@ -1666,33 +1734,8 @@ export function IlhamWorkspace() {
                     }}
                     className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[#1f1f1f] hover:bg-slate-100 dark:text-[#e3e3e3] dark:hover:bg-[#282a2c]"
                   >
-                    <Upload className="h-4 w-4 text-[#1a73e8] dark:text-[#8ab4f8]" />
-                    <span>Unggah file, gambar, CSV/Excel</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setOpenPopover(null);
-                      setConnectorTab('fetch');
-                      setConnectorModalOpen(true);
-                    }}
-                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[#1f1f1f] hover:bg-slate-100 dark:text-[#e3e3e3] dark:hover:bg-[#282a2c]"
-                  >
-                    <Database className="h-4 w-4 text-[#1a73e8] dark:text-[#8ab4f8]" />
-                    <span>Konektor Data & REST API</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setOpenPopover(null);
-                      handleRunSampleAnalysis();
-                    }}
-                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[#1f1f1f] hover:bg-slate-100 dark:text-[#e3e3e3] dark:hover:bg-[#282a2c]"
-                  >
-                    <BarChart3 className="h-4 w-4 text-[#1a73e8] dark:text-[#8ab4f8]" />
-                    <span>Contoh Dataset Niaga</span>
+                    <FileUp className="h-4 w-4 text-[#1a73e8] dark:text-[#8ab4f8]" />
+                    <span>Upload File</span>
                   </button>
                 </div>
               )}
@@ -1870,12 +1913,51 @@ export function IlhamWorkspace() {
                   className="max-h-40 w-full resize-none bg-transparent px-1.5 py-1 text-[15px] text-[#1f1f1f] placeholder:text-slate-500 focus:outline-none dark:text-[#e3e3e3] dark:placeholder:text-[#9aa0a6]"
                 />
 
-                <div className="mt-1.5 flex items-center justify-between gap-1.5">
-                  <div className="flex items-center gap-1 min-w-0">
+                {mode !== 'chat' && (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2 px-1">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#d3e3fd] px-3 py-1 text-xs font-medium text-[#041e49] dark:bg-[#004a77] dark:text-[#c2e7ff] whitespace-nowrap">
+                      <span>{MODE_LABELS[mode]}</span>
+                      <button
+                        type="button"
+                        onClick={() => setMode('chat')}
+                        aria-label={`Nonaktifkan mode ${MODE_LABELS[mode]}`}
+                        className="rounded-full p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  </div>
+                )}
+
+                <div className="mt-1.5 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1">
+                    <input
+                      ref={photoInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) handleFileProcess(file);
+                        e.target.value = '';
+                      }}
+                    />
+                    <input
+                      ref={cameraInputRef}
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) handleFileProcess(file);
+                        e.target.value = '';
+                      }}
+                    />
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept=".csv,.tsv,.xlsx,.xls,.json,.txt,.md,.sql,.py,.pdf,image/*"
+                      accept=".csv,.tsv,.xlsx,.xls,.json,.txt,.md,.sql,.py,.pdf"
                       className="hidden"
                       onChange={(e) => {
                         const file = e.target.files?.[0];
@@ -1903,27 +1985,15 @@ export function IlhamWorkspace() {
                       }
                       aria-label="Pilih mode kecerdasan"
                       aria-expanded={openPopover === 'tools'}
-                      className={`inline-flex h-8 items-center gap-1.5 rounded-full text-xs font-medium text-slate-600 hover:bg-slate-200/70 dark:text-[#c4c7c5] dark:hover:bg-[#282a2c] transition-colors whitespace-nowrap shrink-0 ${
-                        mode === 'chat' ? 'px-2.5' : 'px-2 sm:px-2.5'
+                      className={`inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                        mode !== 'chat'
+                          ? 'text-[#1a73e8] hover:bg-[#d3e3fd]/50 dark:text-[#8ab4f8] dark:hover:bg-[#004a77]/40'
+                          : 'text-slate-600 hover:bg-slate-200/70 dark:text-[#c4c7c5] dark:hover:bg-[#282a2c]'
                       }`}
                     >
                       <SlidersHorizontal className="h-3.5 w-3.5" />
-                      <span className={mode === 'chat' ? 'inline' : 'hidden sm:inline'}>Alat</span>
+                      <span>Alat</span>
                     </button>
-
-                    {mode !== 'chat' && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-[#d3e3fd] px-2.5 py-1 text-[11px] font-medium text-[#041e49] dark:bg-[#004a77] dark:text-[#c2e7ff] whitespace-nowrap shrink-0">
-                        <span>{MODE_LABELS[mode]}</span>
-                        <button
-                          type="button"
-                          onClick={() => setMode('chat')}
-                          aria-label={`Nonaktifkan mode ${MODE_LABELS[mode]}`}
-                          className="rounded-full p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </span>
-                    )}
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
@@ -1969,7 +2039,7 @@ export function IlhamWorkspace() {
                     ) : (
                       <button
                         type="button"
-                        disabled={!inputText.trim()}
+                        disabled={!inputText.trim() && !attachment && !textFileContext}
                         onClick={() => sendMessage()}
                         aria-label="Kirim pesan"
                         className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#1a73e8] text-white hover:bg-[#1557b0] disabled:bg-slate-300/80 disabled:text-slate-500 dark:bg-[#8ab4f8] dark:text-[#131314] dark:disabled:bg-[#282a2c] dark:disabled:text-[#5f6368] transition-colors"
@@ -1982,7 +2052,7 @@ export function IlhamWorkspace() {
               </div>
 
               <p className="mt-1.5 text-center text-[11px] text-slate-400 dark:text-[#8e918f]">
-                IlhamGPT dapat keliru. Periksa informasi penting.
+                ©2026 Ilham Fazril. Hak Cipta Dilindungi Undang-Undang.
               </p>
             </div>
           </div>
@@ -2035,6 +2105,48 @@ export function IlhamWorkspace() {
           onSaveConnector={handleSaveConnector}
           onDeleteConnector={handleDeleteConnector}
         />
+      )}
+
+      {/* Confirm Delete Conversation Dialog (Long-press Mobile & Desktop) */}
+      {pendingDeleteConv && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-conv-title"
+            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-[#3c4043] dark:bg-[#1e1f20]"
+          >
+            <h2
+              id="delete-conv-title"
+              className="font-display text-base font-semibold text-[#1f1f1f] dark:text-[#e3e3e3]"
+            >
+              Hapus percakapan?
+            </h2>
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-[#9aa0a6]">
+              Percakapan <span className="font-medium text-[#1f1f1f] dark:text-[#e3e3e3]">&ldquo;{pendingDeleteConv.title}&rdquo;</span> akan dihapus dari daftar riwayat Anda.
+            </p>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteConv(null)}
+                className="rounded-full px-4 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-[#c4c7c5] dark:hover:bg-[#282a2c] transition-colors"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const target = pendingDeleteConv;
+                  setPendingDeleteConv(null);
+                  await handleDeleteConversation(target);
+                }}
+                className="rounded-full bg-red-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-red-700 dark:bg-red-500 dark:hover:bg-red-600 transition-colors"
+              >
+                Hapus
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
