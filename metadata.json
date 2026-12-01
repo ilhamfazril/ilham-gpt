@@ -1,0 +1,6 @@
+{
+  "name": "IlhamGPT",
+  "description": "Platform AI berbahasa Indonesia yang menguasai bahasa daerah Nusantara dan global, dilengkapi analisis data canggih dan antarmuka Canvas interaktif.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

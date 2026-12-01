@@ -1,0 +1,247 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: var(--font-body), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-heading), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-code), ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+    scroll-behavior: smooth;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
+  body {
+    background-color: #ffffff;
+    color: #1f1f1f;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  html.dark body {
+    background-color: #131314;
+    color: #e3e3e3;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Crisp prose styling for markdown responses */
+.ilham-prose {
+  font-size: 0.9375rem;
+  line-height: 1.7;
+  color: inherit;
+}
+
+.ilham-prose h1,
+.ilham-prose h2,
+.ilham-prose h3,
+.ilham-prose h4 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  margin-top: 1.25em;
+  margin-bottom: 0.5em;
+  line-height: 1.3;
+}
+
+.ilham-prose h1 { font-size: 1.375rem; }
+.ilham-prose h2 { font-size: 1.1875rem; }
+.ilham-prose h3 { font-size: 1.05rem; }
+
+.ilham-prose p {
+  margin-top: 0.65em;
+  margin-bottom: 0.65em;
+}
+
+.ilham-prose p:first-child {
+  margin-top: 0;
+}
+
+.ilham-prose p:last-child {
+  margin-bottom: 0;
+}
+
+.ilham-prose ul,
+.ilham-prose ol {
+  margin: 0.65em 0;
+  padding-left: 1.35em;
+}
+
+.ilham-prose ul { list-style-type: disc; }
+.ilham-prose ol { list-style-type: decimal; }
+
+.ilham-prose li {
+  margin: 0.3em 0;
+}
+
+.ilham-prose strong {
+  font-weight: 600;
+}
+
+.ilham-prose a {
+  color: #1a73e8;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+html.dark .ilham-prose a {
+  color: #8ab4f8;
+}
+
+.ilham-prose code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  padding: 0.125rem 0.375rem;
+  border-radius: 0.375rem;
+  background-color: #f1f5f9;
+}
+
+html.dark .ilham-prose code {
+  background-color: #282a2c;
+}
+
+.ilham-prose pre:not(.ilham-code-pre) {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  overflow-x: auto;
+  padding: 0.875rem 1rem;
+  border-radius: 0.75rem;
+  border: 1px solid #e2e8f0;
+  background-color: #f8fafc;
+  margin: 0.85em 0;
+}
+
+html.dark .ilham-prose pre:not(.ilham-code-pre) {
+  border-color: #2e3033;
+  background-color: #1b1c1d;
+}
+
+.ilham-prose pre code {
+  padding: 0;
+  background: transparent;
+}
+
+.ilham-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.9em 0;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.ilham-prose th,
+.ilham-prose td {
+  border: 1px solid #e2e8f0;
+  padding: 0.5rem 0.75rem;
+  text-align: left;
+}
+
+html.dark .ilham-prose th,
+html.dark .ilham-prose td {
+  border-color: #2e3033;
+}
+
+.ilham-prose th {
+  background-color: #f8fafc;
+  font-weight: 600;
+}
+
+html.dark .ilham-prose th {
+  background-color: #1e1f20;
+}
+
+.ilham-prose blockquote {
+  margin: 0.85em 0;
+  padding: 0.5rem 0.875rem;
+  border-radius: 0.5rem;
+  border: 1px solid #e2e8f0;
+  background-color: #f8fafc;
+}
+
+html.dark .ilham-prose blockquote {
+  border-color: #2e3033;
+  background-color: #1e1f20;
+}
+
+/* Official Google Sign-In button styling */
+.gsi-material-button {
+  -moz-user-select: none;
+  -webkit-user-select: none;
+  -ms-user-select: none;
+  background-color: #ffffff;
+  border: 1px solid #d1d5db;
+  border-radius: 9999px;
+  box-sizing: border-box;
+  color: #1f1f1f;
+  cursor: pointer;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 500;
+  height: 38px;
+  letter-spacing: 0.1px;
+  outline: none;
+  overflow: hidden;
+  padding: 0 14px;
+  position: relative;
+  text-align: center;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+html.dark .gsi-material-button {
+  background-color: #1e1f20;
+  border-color: #3c4043;
+  color: #e3e3e3;
+}
+
+.gsi-material-button:hover {
+  background-color: #f8fafc;
+  border-color: #cbd5e1;
+}
+
+html.dark .gsi-material-button:hover {
+  background-color: #282a2c;
+  border-color: #5f6368;
+}
+
+.gsi-material-button-content-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gsi-material-button-icon {
+  height: 18px;
+  width: 18px;
+  min-width: 18px;
+}
+
+@media (max-width: 440px) {
+  .gsi-material-button {
+    height: 34px;
+    padding: 0 11px;
+    font-size: 12px;
+    gap: 6px;
+  }
+
+  .gsi-material-button-icon {
+    height: 16px;
+    width: 16px;
+    min-width: 16px;
+  }
+}

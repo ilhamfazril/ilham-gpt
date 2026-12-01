@@ -1,0 +1,2041 @@
+'use client';
+
+import type { User } from 'firebase/auth';
+import {
+  ArrowUp,
+  BarChart3,
+  BookOpen,
+  Check,
+  ChevronDown,
+  Code2,
+  Database,
+  Download,
+  Globe,
+  Menu,
+  MessageSquarePlus,
+  Mic,
+  MicOff,
+  Moon,
+  PanelRightClose,
+  PanelRightOpen,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  Sparkles,
+  Square,
+  Sun,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import dynamic from 'next/dynamic';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  buildDatasetPromptContext,
+  parseCsvText,
+  parseJsonText,
+  parseRowsToDataset,
+} from '@/lib/data-analyzer';
+import {
+  formatConversationAsMarkdown,
+  loadGuestConversations,
+  saveGuestConversations,
+} from '@/lib/guest-storage';
+import { getSampleNusantaraDataset } from '@/lib/sample-data';
+import type {
+  CanvasArtifact,
+  ChatMessage,
+  ChatMode,
+  ChatSource,
+  ConnectorRecord,
+  ConversationItem,
+  DatasetAnalysis,
+  ReasoningDepth,
+} from '@/lib/types';
+import { ChatMessageList } from './ChatMessageList';
+import { GoogleSignInButton } from './GoogleSignInButton';
+
+const CanvasPanel = dynamic(
+  () => import('./CanvasPanel').then((mod) => mod.CanvasPanel),
+  { ssr: false }
+);
+
+const ConnectorModal = dynamic(
+  () => import('./ConnectorModal').then((mod) => mod.ConnectorModal),
+  { ssr: false }
+);
+
+interface AttachmentFile {
+  name: string;
+  mimeType: string;
+  base64Data: string;
+  previewUrl?: string;
+}
+
+interface SpeechRecognitionAlternativeLike {
+  transcript: string;
+}
+
+interface SpeechRecognitionResultLike {
+  0: SpeechRecognitionAlternativeLike;
+}
+
+interface SpeechRecognitionEventLike {
+  results: ArrayLike<SpeechRecognitionResultLike>;
+}
+
+interface SpeechRecognitionInstanceLike {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+const MODE_LABELS: Record<ChatMode, string> = {
+  chat: 'Chat',
+  analyst: 'Analisis Data',
+  research: 'Riset Web',
+  coder: 'Kode & SQL',
+};
+
+export function IlhamWorkspace() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [isDark, setIsDark] = useState(false);
+
+  const [conversations, setConversations] = useState<ConversationItem[]>([]);
+  const [activeConvId, setActiveConvId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const [mode, setMode] = useState<ChatMode>('chat');
+  const [depth, setDepth] = useState<ReasoningDepth>('fast');
+  const [inputText, setInputText] = useState('');
+  const [isStreaming, setIsStreaming] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+
+  const [activeDataset, setActiveDataset] = useState<DatasetAnalysis | null>(null);
+  const [attachment, setAttachment] = useState<AttachmentFile | null>(null);
+  const [textFileContext, setTextFileContext] = useState<{
+    name: string;
+    content: string;
+  } | null>(null);
+
+  const [canvasOpen, setCanvasOpen] = useState(false);
+  const [activeCanvas, setActiveCanvas] = useState<CanvasArtifact | null>(null);
+
+  const [connectorModalOpen, setConnectorModalOpen] = useState(false);
+  const [connectorTab, setConnectorTab] = useState<'fetch' | 'webhook'>('fetch');
+  const [connectorSummary, setConnectorSummary] = useState('');
+  const [savedConnectors, setSavedConnectors] = useState<ConnectorRecord[]>([]);
+  const [dragOver, setDragOver] = useState(false);
+  const [guestLoaded, setGuestLoaded] = useState(false);
+  const [openPopover, setOpenPopover] = useState<'plus' | 'tools' | 'depth' | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const recognitionRef = useRef<SpeechRecognitionInstanceLike | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const composerToolbarRef = useRef<HTMLDivElement | null>(null);
+
+  const activeConversation = useMemo(
+    () => conversations.find((c) => c.id === activeConvId) ?? null,
+    [conversations, activeConvId]
+  );
+
+  const activeMessages = activeConversation?.messages ?? [];
+
+  useEffect(() => {
+    if (!openPopover) return;
+    const handleOutside = (event: MouseEvent) => {
+      if (
+        composerToolbarRef.current &&
+        !composerToolbarRef.current.contains(event.target as Node)
+      ) {
+        setOpenPopover(null);
+      }
+    };
+    const handleEsc = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpenPopover(null);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [openPopover]);
+
+  // Initialize theme, pre-warm /api/chat, and restore guest history
+  useEffect(() => {
+    setIsDark(document.documentElement.classList.contains('dark'));
+    fetch('/api/chat', { method: 'GET' }).catch(() => {
+      // Non-blocking warm-up ping
+    });
+    const stored = loadGuestConversations();
+    if (stored.length > 0) {
+      setConversations((prev) => (prev.length === 0 ? stored : prev));
+    }
+    setGuestLoaded(true);
+  }, []);
+
+  // Persist guest conversations automatically when signed out
+  useEffect(() => {
+    if (!guestLoaded || user || isStreaming) return;
+    saveGuestConversations(conversations);
+  }, [conversations, guestLoaded, user, isStreaming]);
+
+  const toggleTheme = () => {
+    const next = !isDark;
+    setIsDark(next);
+    document.documentElement.classList.toggle('dark', next);
+    try {
+      localStorage.setItem('ilhamgpt-theme', next ? 'dark' : 'light');
+    } catch {
+      // Ignore storage failures
+    }
+  };
+
+  // Fetch Cloud SQL data when signed in
+  const syncFromCloudSql = useCallback(async (firebaseUser: User) => {
+    try {
+      const token = await firebaseUser.getIdToken();
+      const [convRes, connRes] = await Promise.all([
+        fetch('/api/conversations', {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        fetch('/api/connectors', {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+      ]);
+
+      if (convRes.ok) {
+        const data = (await convRes.json()) as {
+          conversations?: Array<{
+            id: number;
+            title: string;
+            mode: string;
+            updatedAt: string;
+          }>;
+        };
+        const mapped: ConversationItem[] = (data.conversations ?? []).map((c) => ({
+          id: `db_${c.id}`,
+          dbId: c.id,
+          title: c.title,
+          mode: (c.mode as ChatMode) || 'chat',
+          messages: [],
+          updatedAt: c.updatedAt,
+        }));
+        setConversations(mapped);
+      }
+
+      if (connRes.ok) {
+        const cData = (await connRes.json()) as { connectors?: ConnectorRecord[] };
+        setSavedConnectors(cData.connectors ?? []);
+      }
+    } catch {
+      // Fail gracefully without blocking workspace
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let unsub: (() => void) | undefined;
+
+    (async () => {
+      try {
+        const [{ onAuthStateChanged }, { getFirebaseClient }] = await Promise.all([
+          import('firebase/auth'),
+          import('@/lib/firebase'),
+        ]);
+        if (!active) return;
+        const client = getFirebaseClient();
+        if (!client) return;
+
+        unsub = onAuthStateChanged(client.auth, (firebaseUser) => {
+          setUser(firebaseUser);
+          if (firebaseUser) {
+            syncFromCloudSql(firebaseUser);
+          } else {
+            setSavedConnectors([]);
+          }
+        });
+      } catch {
+        // Keep workspace functional even if auth storage is blocked in iframe
+      }
+    })();
+
+    return () => {
+      active = false;
+      unsub?.();
+    };
+  }, [syncFromCloudSql]);
+
+  const [authSuggestNewTab, setAuthSuggestNewTab] = useState(false);
+
+  const handleSignIn = async () => {
+    setAuthError(null);
+    setAuthSuggestNewTab(false);
+    setAuthLoading(true);
+    try {
+      const [{ signInWithPopup }, { getFirebaseClient }] = await Promise.all([
+        import('firebase/auth'),
+        import('@/lib/firebase'),
+      ]);
+      const client = getFirebaseClient();
+      if (!client) {
+        setAuthError(
+          'Browser memblokir akses penyimpanan di frame pratinjau. Buka di tab baru untuk masuk dengan Google.'
+        );
+        setAuthSuggestNewTab(true);
+        return;
+      }
+      await signInWithPopup(client.auth, client.googleAuthProvider);
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      const inIframe = typeof window !== 'undefined' && window.self !== window.top;
+
+      if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'domain ini';
+        setAuthError(
+          `Domain pratinjau (${host}) belum ditambahkan ke Authorized Domains Firebase Auth.`
+        );
+        setAuthSuggestNewTab(inIframe);
+      } else if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment' ||
+        inIframe
+      ) {
+        setAuthError(
+          'Login Google membutuhkan jendela popup di luar frame pratinjau. Buka pratinjau di tab penuh untuk masuk dengan akun Google.'
+        );
+        setAuthSuggestNewTab(true);
+      } else {
+        setAuthError('Proses masuk dengan Google dibatalkan. Silakan coba lagi.');
+      }
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      const [{ signOut }, { getFirebaseClient }] = await Promise.all([
+        import('firebase/auth'),
+        import('@/lib/firebase'),
+      ]);
+      const client = getFirebaseClient();
+      if (client) {
+        await signOut(client.auth);
+      }
+    } catch {
+      // Ignore signout errors
+    }
+    setUser(null);
+    setActiveConvId(null);
+    setConversations([]);
+    setActiveDataset(null);
+    setActiveCanvas(null);
+    setCanvasOpen(false);
+  };
+
+  // Auto-scroll message thread smoothly
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [activeMessages.length]);
+
+  // Auto-resize composer textarea
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
+  }, [inputText]);
+
+  const handleSelectConversation = async (conv: ConversationItem) => {
+    setActiveConvId(conv.id);
+    setMode(conv.mode);
+    setMobileSidebarOpen(false);
+
+    if (conv.dataset) {
+      setActiveDataset(conv.dataset);
+    } else {
+      setActiveDataset(null);
+    }
+
+    if (conv.dbId && conv.messages.length === 0 && user) {
+      try {
+        const token = await user.getIdToken();
+        const res = await fetch(`/api/conversations/${conv.dbId}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            messages: Array<{
+              id: number;
+              role: 'user' | 'assistant';
+              content: string;
+              sourcesJson?: string | null;
+              canvasJson?: string | null;
+              createdAt: string;
+            }>;
+            dataset?: {
+              id: number;
+              name: string;
+              rowCount: number;
+              columnsJson: string;
+              sampleRowsJson: string;
+            } | null;
+          };
+
+          const loadedMessages: ChatMessage[] = data.messages.map((m) => ({
+            id: `msg_${m.id}`,
+            role: m.role,
+            content: m.content,
+            sources: m.sourcesJson ? (JSON.parse(m.sourcesJson) as ChatSource[]) : undefined,
+            canvas: m.canvasJson ? (JSON.parse(m.canvasJson) as CanvasArtifact) : undefined,
+            createdAt: m.createdAt,
+          }));
+
+          let loadedDataset: DatasetAnalysis | null = null;
+          if (data.dataset) {
+            const sampleRows = JSON.parse(data.dataset.sampleRowsJson) as Record<
+              string,
+              unknown
+            >[];
+            loadedDataset = parseRowsToDataset(data.dataset.name, sampleRows);
+            setActiveDataset(loadedDataset);
+          }
+
+          const lastCanvas = [...loadedMessages].reverse().find((m) => m.canvas)?.canvas;
+          if (lastCanvas) {
+            setActiveCanvas(lastCanvas);
+          } else {
+            setActiveCanvas(null);
+          }
+
+          setConversations((prev) =>
+            prev.map((c) =>
+              c.id === conv.id
+                ? { ...c, messages: loadedMessages, dataset: loadedDataset }
+                : c
+            )
+          );
+        }
+      } catch {
+        // Keep UI responsive
+      }
+    } else {
+      const lastCanvas = [...conv.messages].reverse().find((m) => m.canvas)?.canvas;
+      setActiveCanvas(lastCanvas ?? null);
+    }
+  };
+
+  const handleNewChat = () => {
+    if (isStreaming) {
+      abortControllerRef.current?.abort();
+      setIsStreaming(false);
+    }
+    setActiveConvId(null);
+    setActiveDataset(null);
+    setAttachment(null);
+    setTextFileContext(null);
+    setActiveCanvas(null);
+    setCanvasOpen(false);
+    setMobileSidebarOpen(false);
+    textareaRef.current?.focus();
+  };
+
+  const handleDeleteConversation = async (conv: ConversationItem) => {
+    if (conv.dbId && user) {
+      try {
+        const token = await user.getIdToken();
+        await fetch(`/api/conversations/${conv.dbId}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      } catch {
+        // Ignore network errors on delete
+      }
+    }
+    setConversations((prev) => prev.filter((c) => c.id !== conv.id));
+    if (activeConvId === conv.id) {
+      setActiveConvId(null);
+      setActiveDataset(null);
+      setActiveCanvas(null);
+      setCanvasOpen(false);
+    }
+  };
+
+  const handleFileProcess = async (file: File) => {
+    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+    setAuthError(null);
+
+    if (ext === 'csv' || ext === 'tsv') {
+      const text = await file.text();
+      const parsed = parseCsvText(file.name, text);
+      setActiveDataset(parsed);
+      setMode('analyst');
+      setActiveCanvas(
+        parsed.recommendedChart
+          ? {
+              id: `canvas_${Date.now()}`,
+              kind: 'chart',
+              title: parsed.name,
+              chart: parsed.recommendedChart,
+            }
+          : null
+      );
+      setCanvasOpen(true);
+      return;
+    }
+
+    if (ext === 'xlsx' || ext === 'xls') {
+      const XLSX = await import('xlsx');
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, { type: 'array' });
+      const firstSheet = wb.SheetNames[0];
+      if (firstSheet) {
+        const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(
+          wb.Sheets[firstSheet]
+        );
+        const parsed = parseRowsToDataset(file.name, rows);
+        setActiveDataset(parsed);
+        setMode('analyst');
+        setActiveCanvas(
+          parsed.recommendedChart
+            ? {
+                id: `canvas_${Date.now()}`,
+                kind: 'chart',
+                title: parsed.name,
+                chart: parsed.recommendedChart,
+              }
+            : null
+        );
+        setCanvasOpen(true);
+      }
+      return;
+    }
+
+    if (ext === 'json') {
+      const text = await file.text();
+      try {
+        const parsed = parseJsonText(file.name, text);
+        setActiveDataset(parsed);
+        setMode('analyst');
+        setActiveCanvas(
+          parsed.recommendedChart
+            ? {
+                id: `canvas_${Date.now()}`,
+                kind: 'chart',
+                title: parsed.name,
+                chart: parsed.recommendedChart,
+              }
+            : null
+        );
+        setCanvasOpen(true);
+      } catch {
+        setTextFileContext({ name: file.name, content: text.slice(0, 14000) });
+      }
+      return;
+    }
+
+    if (ext === 'txt' || ext === 'md' || ext === 'sql' || ext === 'py') {
+      const text = await file.text();
+      setTextFileContext({ name: file.name, content: text.slice(0, 14000) });
+      return;
+    }
+
+    if (
+      file.type.startsWith('image/') ||
+      file.type === 'application/pdf' ||
+      ext === 'pdf'
+    ) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = String(reader.result || '');
+        const base64 = result.split(',')[1] || '';
+        if (base64) {
+          setAttachment({
+            name: file.name,
+            mimeType: file.type || 'application/pdf',
+            base64Data: base64,
+            previewUrl: file.type.startsWith('image/') ? result : undefined,
+          });
+        }
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const executeStreamIntoMessage = async ({
+    targetConvId,
+    existingDbId,
+    assistantMsgId,
+    prompt,
+    priorHistory,
+    effectiveMode,
+    effectiveDataset,
+    combinedDatasetContext,
+    currentAttachment,
+    persistUserAndAssistant,
+  }: {
+    targetConvId: string;
+    existingDbId?: number;
+    assistantMsgId: string;
+    prompt: string;
+    priorHistory: Array<{ role: 'user' | 'assistant'; content: string }>;
+    effectiveMode: ChatMode;
+    effectiveDataset: DatasetAnalysis | null;
+    combinedDatasetContext: string;
+    currentAttachment: AttachmentFile | null;
+    persistUserAndAssistant: boolean;
+  }) => {
+    setIsStreaming(true);
+
+    const setStatusNote = (note: string) => {
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === targetConvId
+            ? {
+                ...c,
+                messages: c.messages.map((m) =>
+                  m.id === assistantMsgId ? { ...m, statusNote: note } : m
+                ),
+              }
+            : c
+        )
+      );
+    };
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    let finalContent = '';
+    let finalSources: ChatSource[] = [];
+    let finalCanvas: CanvasArtifact | null = null;
+    let finalWebSearchDegraded = false;
+    let streamError: string | null = null;
+
+    const abortableSleep = (ms: number, signal: AbortSignal) =>
+      new Promise<void>((resolve, reject) => {
+        if (signal.aborted) {
+          reject(new DOMException('Aborted', 'AbortError'));
+          return;
+        }
+        const timer = setTimeout(() => {
+          signal.removeEventListener('abort', onAbort);
+          resolve();
+        }, ms);
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(new DOMException('Aborted', 'AbortError'));
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+      });
+
+    try {
+      for (let clientAttempt = 0; clientAttempt < 3; clientAttempt++) {
+        finalContent = '';
+        finalSources = [];
+        finalCanvas = null;
+        finalWebSearchDegraded = false;
+        streamError = null;
+
+        const res = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            messages: [...priorHistory, { role: 'user', content: prompt }],
+            mode: effectiveMode,
+            depth,
+            webSearch: effectiveMode === 'research',
+            datasetContext: combinedDatasetContext,
+            attachment: currentAttachment
+              ? {
+                  name: currentAttachment.name,
+                  mimeType: currentAttachment.mimeType,
+                  base64Data: currentAttachment.base64Data,
+                }
+              : null,
+          }),
+        });
+
+        if (!res.ok || !res.body) {
+          const errPayload = (await res.json().catch(() => ({}))) as {
+            error?: string;
+            retryAfterMs?: number;
+          };
+          const msg =
+            errPayload.error ||
+            'Layanan sedang sibuk sesaat. Silakan kirim ulang atau tekan Buat Ulang di bawah.';
+          const isTransient = res.status >= 500 || res.status === 429;
+          if (clientAttempt < 2 && isTransient && !controller.signal.aborted) {
+            const baseWait =
+              typeof errPayload.retryAfterMs === 'number' && errPayload.retryAfterMs > 0
+                ? errPayload.retryAfterMs
+                : res.status === 429
+                  ? 5000
+                  : 3000;
+            const waitMs =
+              clientAttempt === 0
+                ? baseWait
+                : res.status === 429
+                  ? Math.max(baseWait + 3000, 8000)
+                  : Math.max(baseWait + 2000, 5000);
+            setStatusNote(
+              clientAttempt === 0
+                ? 'Menyelaraskan koneksi...'
+                : 'Hampir siap, memproses permintaan...'
+            );
+            await abortableSleep(waitMs, controller.signal);
+            continue;
+          }
+          throw new Error(msg);
+        }
+
+        const contentType = res.headers.get('content-type') || '';
+        if (contentType.includes('text/html')) {
+          if (clientAttempt < 2 && !controller.signal.aborted) {
+            setStatusNote('Menyiapkan layanan server...');
+            await abortableSleep(clientAttempt === 0 ? 2500 : 4500, controller.signal);
+            continue;
+          }
+          throw new Error('Layanan server sedang dimulai ulang. Silakan kirim ulang pertanyaan Anda.');
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let flushTimer: ReturnType<typeof setTimeout> | null = null;
+        let streamRetryAfterMs = 3000;
+
+        const flushStreamUi = () => {
+          flushTimer = null;
+          const visibleSoFar = finalContent.split('```ilham-canvas')[0];
+          setConversations((prev) =>
+            prev.map((c) =>
+              c.id === targetConvId
+                ? {
+                    ...c,
+                    messages: c.messages.map((m) =>
+                      m.id === assistantMsgId ? { ...m, content: visibleSoFar } : m
+                    ),
+                  }
+                : c
+            )
+          );
+        };
+
+        try {
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop() ?? '';
+
+            for (const line of lines) {
+              if (!line.trim()) continue;
+              if (line.trim().startsWith('<')) {
+                throw new Error('Koneksi sempat terputus sebentar. Silakan kirim ulang pertanyaan Anda.');
+              }
+              const event = JSON.parse(line) as {
+                type: 'chunk' | 'done' | 'error' | 'status';
+                text?: string;
+                displayMarkdown?: string;
+                canvas?: CanvasArtifact | null;
+                sources?: ChatSource[];
+                webSearchDegraded?: boolean;
+                retryAfterMs?: number;
+                error?: string;
+              };
+
+              if (event.type === 'status' && event.text) {
+                setStatusNote(event.text);
+              } else if (event.type === 'chunk' && event.text) {
+                finalContent += event.text;
+                if (!flushTimer) {
+                  flushTimer = setTimeout(flushStreamUi, 60);
+                }
+              } else if (event.type === 'done') {
+                finalContent = event.displayMarkdown ?? finalContent;
+                finalSources = event.sources ?? [];
+                finalCanvas = event.canvas ?? null;
+                finalWebSearchDegraded = Boolean(event.webSearchDegraded);
+              } else if (event.type === 'error') {
+                streamError = event.error || 'Terjadi gangguan saat memproses respons.';
+                if (typeof event.retryAfterMs === 'number' && event.retryAfterMs > 0) {
+                  streamRetryAfterMs = event.retryAfterMs;
+                }
+              }
+            }
+          }
+        } finally {
+          if (flushTimer) {
+            clearTimeout(flushTimer);
+            flushTimer = null;
+          }
+        }
+
+        if (!finalContent && streamError && clientAttempt < 2 && !controller.signal.aborted) {
+          setStatusNote(
+            clientAttempt === 0
+              ? 'Menyelaraskan koneksi...'
+              : 'Hampir siap, memproses permintaan...'
+          );
+          await abortableSleep(
+            clientAttempt === 0 ? streamRetryAfterMs : Math.max(streamRetryAfterMs + 2500, 6000),
+            controller.signal
+          );
+          continue;
+        }
+        break;
+      }
+    } catch (err) {
+      if ((err as Error).name === 'AbortError') {
+        streamError = finalContent ? null : 'Generasi jawaban dihentikan oleh pengguna.';
+      } else {
+        streamError =
+          err instanceof Error
+            ? err.message
+            : 'Gagal terhubung ke layanan AI server.';
+      }
+    } finally {
+      setIsStreaming(false);
+      abortControllerRef.current = null;
+    }
+
+    setConversations((prev) =>
+      prev.map((c) =>
+        c.id === targetConvId
+          ? {
+              ...c,
+              messages: c.messages.map((m) =>
+                m.id === assistantMsgId
+                  ? {
+                      ...m,
+                      content: streamError && !finalContent ? '' : finalContent,
+                      sources: finalSources,
+                      canvas: finalCanvas ?? undefined,
+                      webSearchDegraded: finalWebSearchDegraded,
+                      statusNote: undefined,
+                      error: streamError ?? undefined,
+                      isStreaming: false,
+                    }
+                  : m
+              ),
+            }
+          : c
+      )
+    );
+
+    if (finalCanvas) {
+      setActiveCanvas(finalCanvas);
+      setCanvasOpen(true);
+    }
+
+    // Persist to Cloud SQL if user is authenticated and no fatal error
+    if (persistUserAndAssistant && user && !streamError && finalContent) {
+      try {
+        const wasNewConversation = !existingDbId;
+        const token = await user.getIdToken();
+        const saveRes = await fetch('/api/conversations', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            conversationId: existingDbId,
+            title: prompt.slice(0, 64),
+            mode: effectiveMode,
+            messages: [
+              { role: 'user', content: prompt },
+              {
+                role: 'assistant',
+                content: finalContent,
+                sourcesJson: finalSources.length ? JSON.stringify(finalSources) : null,
+                canvasJson: finalCanvas ? JSON.stringify(finalCanvas) : null,
+              },
+            ],
+          }),
+        });
+
+        if (saveRes.ok) {
+          const savedData = (await saveRes.json()) as { conversationId: number };
+          setConversations((prev) =>
+            prev.map((c) =>
+              c.id === targetConvId ? { ...c, dbId: savedData.conversationId } : c
+            )
+          );
+
+          if (effectiveDataset && wasNewConversation) {
+            await fetch('/api/datasets', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({
+                conversationId: savedData.conversationId,
+                name: effectiveDataset.name,
+                rowCount: effectiveDataset.rowCount,
+                columns: effectiveDataset.columns,
+                summary: effectiveDataset.recommendedChart ?? {},
+                sampleRows: effectiveDataset.sampleRows,
+              }),
+            });
+          }
+        }
+      } catch {
+        // Non-blocking persistence error
+      }
+    }
+  };
+
+  const sendMessage = async (
+    promptOverride?: string,
+    modeOverride?: ChatMode,
+    datasetOverride?: DatasetAnalysis | null
+  ) => {
+    const prompt = (promptOverride ?? inputText).trim();
+    if (!prompt || isStreaming) return;
+
+    const effectiveMode = modeOverride ?? mode;
+    const effectiveDataset =
+      datasetOverride !== undefined ? datasetOverride : activeDataset;
+
+    let targetConvId = activeConvId;
+    const existingDbId = activeConversation?.dbId;
+    const nowIso = new Date().toISOString();
+
+    const currentAttachment = attachment;
+    const currentTextFile = textFileContext;
+
+    const userMsg: ChatMessage = {
+      id: `u_${Date.now()}`,
+      role: 'user',
+      content: prompt,
+      mode: effectiveMode,
+      datasetName: effectiveDataset?.name ?? currentAttachment?.name ?? currentTextFile?.name,
+      attachmentPreview: currentAttachment?.previewUrl
+        ? {
+            name: currentAttachment.name,
+            mimeType: currentAttachment.mimeType,
+            dataUrl: currentAttachment.previewUrl,
+          }
+        : undefined,
+      createdAt: nowIso,
+    };
+
+    const assistantMsgId = `a_${Date.now() + 1}`;
+    const assistantPlaceholder: ChatMessage = {
+      id: assistantMsgId,
+      role: 'assistant',
+      content: '',
+      mode: effectiveMode,
+      statusNote: 'Menyusun jawaban...',
+      createdAt: nowIso,
+      isStreaming: true,
+    };
+
+    const priorHistory = (
+      conversations.find((c) => c.id === targetConvId)?.messages ?? []
+    )
+      .filter((m) => !m.isStreaming && !m.error && m.content)
+      .map((m) => ({ role: m.role, content: m.content }));
+
+    if (!targetConvId) {
+      targetConvId = `local_${Date.now()}`;
+      const newConv: ConversationItem = {
+        id: targetConvId,
+        title: prompt.slice(0, 64),
+        mode: effectiveMode,
+        messages: [userMsg, assistantPlaceholder],
+        dataset: effectiveDataset ?? null,
+        updatedAt: nowIso,
+      };
+      setConversations((prev) => [newConv, ...prev]);
+      setActiveConvId(targetConvId);
+    } else {
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === targetConvId
+            ? {
+                ...c,
+                mode: effectiveMode,
+                dataset: effectiveDataset ?? c.dataset,
+                messages: [...c.messages, userMsg, assistantPlaceholder],
+                updatedAt: nowIso,
+              }
+            : c
+        )
+      );
+    }
+
+    if (!promptOverride) {
+      setInputText('');
+    }
+    setAttachment(null);
+    setTextFileContext(null);
+
+    const combinedDatasetContext = [
+      effectiveDataset ? buildDatasetPromptContext(effectiveDataset) : '',
+      currentTextFile
+        ? `ISI BERKAS "${currentTextFile.name}":\n${currentTextFile.content}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    await executeStreamIntoMessage({
+      targetConvId,
+      existingDbId,
+      assistantMsgId,
+      prompt,
+      priorHistory,
+      effectiveMode,
+      effectiveDataset,
+      combinedDatasetContext,
+      currentAttachment,
+      persistUserAndAssistant: true,
+    });
+  };
+
+  // In-place retry or regenerate without duplicating the user's message bubble
+  const handleRegenerateOrRetry = async (assistantMsgId: string) => {
+    if (!activeConversation || isStreaming) return;
+    const msgs = activeConversation.messages;
+    const idx = msgs.findIndex((m) => m.id === assistantMsgId);
+    if (idx === -1) return;
+
+    const userIdx = [...msgs.slice(0, idx)].reverse().findIndex((m) => m.role === 'user');
+    if (userIdx === -1) return;
+    const actualUserIdx = idx - 1 - userIdx;
+    const targetUserMsg = msgs[actualUserIdx];
+    const targetAssistantMsg = msgs[idx];
+    const effectiveMode = targetAssistantMsg.mode ?? mode;
+
+    const priorHistory = msgs
+      .slice(0, actualUserIdx)
+      .filter((m) => !m.isStreaming && !m.error && m.content)
+      .map((m) => ({ role: m.role, content: m.content }));
+
+    setConversations((prev) =>
+      prev.map((c) =>
+        c.id === activeConversation.id
+          ? {
+              ...c,
+              messages: c.messages.map((m) =>
+                m.id === assistantMsgId
+                  ? {
+                      ...m,
+                      content: '',
+                      error: undefined,
+                      sources: undefined,
+                      canvas: undefined,
+                      webSearchDegraded: false,
+                      statusNote: 'Menyusun ulang jawaban...',
+                      isStreaming: true,
+                    }
+                  : m
+              ),
+            }
+          : c
+      )
+    );
+
+    const combinedDatasetContext = activeDataset
+      ? buildDatasetPromptContext(activeDataset)
+      : '';
+
+    await executeStreamIntoMessage({
+      targetConvId: activeConversation.id,
+      existingDbId: activeConversation.dbId,
+      assistantMsgId,
+      prompt: targetUserMsg.content,
+      priorHistory,
+      effectiveMode,
+      effectiveDataset: activeDataset,
+      combinedDatasetContext,
+      currentAttachment: null,
+      persistUserAndAssistant: Boolean(targetAssistantMsg.error),
+    });
+  };
+
+  // Edit an existing user message and branch cleanly with a fresh AI answer
+  const handleEditUserMessage = async (userMsgId: string, newContent: string) => {
+    if (!activeConversation || isStreaming) return;
+    const msgs = activeConversation.messages;
+    const userIdx = msgs.findIndex((m) => m.id === userMsgId);
+    if (userIdx === -1) return;
+
+    const effectiveMode = msgs[userIdx].mode ?? mode;
+    const priorHistory = msgs
+      .slice(0, userIdx)
+      .filter((m) => !m.isStreaming && !m.error && m.content)
+      .map((m) => ({ role: m.role, content: m.content }));
+
+    const newAssistantId = `a_${Date.now()}`;
+    const updatedUserMsg: ChatMessage = {
+      ...msgs[userIdx],
+      content: newContent,
+      createdAt: new Date().toISOString(),
+    };
+    const newAssistantPlaceholder: ChatMessage = {
+      id: newAssistantId,
+      role: 'assistant',
+      content: '',
+      mode: effectiveMode,
+      statusNote: 'Menyusun jawaban...',
+      createdAt: new Date().toISOString(),
+      isStreaming: true,
+    };
+
+    setConversations((prev) =>
+      prev.map((c) =>
+        c.id === activeConversation.id
+          ? {
+              ...c,
+              messages: [...msgs.slice(0, userIdx), updatedUserMsg, newAssistantPlaceholder],
+              updatedAt: new Date().toISOString(),
+            }
+          : c
+      )
+    );
+
+    const combinedDatasetContext = activeDataset
+      ? buildDatasetPromptContext(activeDataset)
+      : '';
+
+    await executeStreamIntoMessage({
+      targetConvId: activeConversation.id,
+      existingDbId: activeConversation.dbId,
+      assistantMsgId: newAssistantId,
+      prompt: newContent,
+      priorHistory,
+      effectiveMode,
+      effectiveDataset: activeDataset,
+      combinedDatasetContext,
+      currentAttachment: null,
+      persistUserAndAssistant: true,
+    });
+  };
+
+  const handleExportConversation = () => {
+    if (!activeConversation) return;
+    const md = formatConversationAsMarkdown(activeConversation);
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ilhamgpt-${activeConversation.id}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleToggleVoiceInput = () => {
+    setVoiceNotice(null);
+    if (isListening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setIsListening(false);
+      return;
+    }
+
+    const win = window as unknown as {
+      SpeechRecognition?: new () => SpeechRecognitionInstanceLike;
+      webkitSpeechRecognition?: new () => SpeechRecognitionInstanceLike;
+    };
+    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setVoiceNotice(
+        'Browser ini belum mendukung dikte suara langsung. Gunakan Chrome atau Edge versi terbaru.'
+      );
+      return;
+    }
+
+    try {
+      const rec = new SpeechRec();
+      rec.lang = 'id-ID';
+      rec.interimResults = false;
+      rec.continuous = false;
+      rec.onresult = (event) => {
+        const transcript = Array.from(event.results)
+          .map((r) => r[0]?.transcript ?? '')
+          .join(' ')
+          .trim();
+        if (transcript) {
+          setInputText((prev) => (prev ? `${prev} ${transcript}` : transcript));
+        }
+      };
+      rec.onerror = () => {
+        setIsListening(false);
+        setVoiceNotice('Akses mikrofon ditolak atau tidak tersedia.');
+      };
+      rec.onend = () => {
+        setIsListening(false);
+      };
+      recognitionRef.current = rec;
+      setIsListening(true);
+      rec.start();
+    } catch {
+      setIsListening(false);
+      setVoiceNotice('Tidak dapat mengaktifkan mikrofon di frame pratinjau ini.');
+    }
+  };
+
+  const handleRunSampleAnalysis = () => {
+    const sample = getSampleNusantaraDataset();
+    setActiveDataset(sample);
+    setMode('analyst');
+    setActiveCanvas(
+      sample.recommendedChart
+        ? {
+            id: `canvas_${Date.now()}`,
+            kind: 'chart',
+            title: sample.name,
+            chart: sample.recommendedChart,
+          }
+        : null
+    );
+    setCanvasOpen(true);
+    sendMessage(
+      'Analisis dataset niaga Nusantara ini: identifikasi wilayah dengan pendapatan tertinggi, tren bulanan, serta buatkan grafik perbandingan dan 3 rekomendasi strategis.',
+      'analyst',
+      sample
+    );
+  };
+
+  const handleSaveConnector = async (payload: {
+    name: string;
+    type: 'rest_api' | 'webhook';
+    endpointUrl: string;
+    lastStatus?: string;
+  }) => {
+    if (!user) return;
+    const token = await user.getIdToken();
+    const res = await fetch('/api/connectors', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { connector: ConnectorRecord };
+      setSavedConnectors((prev) => [data.connector, ...prev]);
+    }
+  };
+
+  const handleDeleteConnector = async (id: number) => {
+    if (!user) return;
+    const token = await user.getIdToken();
+    const res = await fetch(`/api/connectors?id=${id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (res.ok) {
+      setSavedConnectors((prev) => prev.filter((c) => c.id !== id));
+    }
+  };
+
+  const filteredConversations = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return conversations;
+    return conversations.filter((c) => c.title.toLowerCase().includes(q));
+  }, [conversations, searchQuery]);
+
+  const sidebarContent = (
+    <div className="flex h-full flex-col justify-between bg-[#f0f4f9] px-3 py-4 dark:bg-[#1e1f20]">
+      <div className="space-y-4">
+        <div className="flex items-center justify-between px-2">
+          <a
+            href="/"
+            className="font-display text-lg font-bold tracking-tight text-[#1f1f1f] dark:text-[#e3e3e3]"
+          >
+            IlhamGPT
+          </a>
+          <button
+            type="button"
+            onClick={() => setMobileSidebarOpen(false)}
+            aria-label="Tutup menu sidebar"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-200/70 md:hidden dark:text-[#9aa0a6] dark:hover:bg-[#282a2c]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleNewChat}
+          className="flex w-full items-center gap-2.5 rounded-full bg-white px-4 py-2.5 text-sm font-medium text-[#1f1f1f] shadow-xs hover:bg-slate-50 dark:bg-[#282a2c] dark:text-[#e3e3e3] dark:hover:bg-[#333538] transition-colors"
+        >
+          <MessageSquarePlus className="h-4 w-4 text-[#1a73e8] dark:text-[#8ab4f8]" />
+          <span>Percakapan Baru</span>
+        </button>
+
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Cari riwayat..."
+            aria-label="Cari riwayat percakapan"
+            className="w-full rounded-lg border border-transparent bg-white/80 py-2 pl-8 pr-3 text-xs text-[#1f1f1f] placeholder:text-slate-400 focus:border-[#1a73e8] focus:bg-white focus:outline-none dark:bg-[#131314] dark:text-[#e3e3e3] dark:focus:border-[#8ab4f8]"
+          />
+        </div>
+
+        <div className="space-y-1">
+          <p className="px-2 text-xs font-medium text-slate-500 dark:text-[#9aa0a6]">
+            Riwayat Terbaru
+          </p>
+          <div className="max-h-[44vh] space-y-0.5 overflow-y-auto pr-0.5">
+            {filteredConversations.length === 0 ? (
+              <p className="px-2 py-3 text-xs text-slate-500 dark:text-[#9aa0a6]">
+                {user
+                  ? 'Belum ada percakapan tersimpan.'
+                  : 'Mulai chat atau masuk dengan Google untuk menyimpan riwayat.'}
+              </p>
+            ) : (
+              filteredConversations.map((conv) => {
+                const active = conv.id === activeConvId;
+                return (
+                  <div
+                    key={conv.id}
+                    className={`group flex items-center justify-between gap-1 rounded-lg px-2.5 py-2 text-xs transition-colors ${
+                      active
+                        ? 'bg-[#d3e3fd] font-medium text-[#041e49] dark:bg-[#004a77] dark:text-[#c2e7ff]'
+                        : 'text-slate-700 hover:bg-slate-200/70 dark:text-[#c4c7c5] dark:hover:bg-[#282a2c]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleSelectConversation(conv)}
+                      className="min-w-0 flex-1 truncate text-left"
+                    >
+                      {conv.title}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteConversation(conv)}
+                      aria-label={`Hapus percakapan ${conv.title}`}
+                      className="opacity-0 group-hover:opacity-100 focus:opacity-100 rounded p-1 text-slate-500 hover:text-red-600 dark:text-[#9aa0a6] dark:hover:text-red-400"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="space-y-1 border-t border-slate-200 pt-3 dark:border-[#2e3033]">
+        {activeMessages.length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              handleExportConversation();
+              setMobileSidebarOpen(false);
+            }}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-200/70 dark:text-[#c4c7c5] dark:hover:bg-[#282a2c] transition-colors"
+          >
+            <Download className="h-4 w-4 text-slate-500 dark:text-[#9aa0a6]" />
+            <span>Ekspor Percakapan (.md)</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => {
+            setConnectorTab('fetch');
+            setConnectorModalOpen(true);
+            setMobileSidebarOpen(false);
+          }}
+          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-200/70 dark:text-[#c4c7c5] dark:hover:bg-[#282a2c] transition-colors"
+        >
+          <Database className="h-4 w-4 text-slate-500 dark:text-[#9aa0a6]" />
+          <span>Konektor Data & API</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={toggleTheme}
+          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-200/70 dark:text-[#c4c7c5] dark:hover:bg-[#282a2c] transition-colors"
+        >
+          {isDark ? (
+            <Sun className="h-4 w-4 text-slate-500 dark:text-[#9aa0a6]" />
+          ) : (
+            <Moon className="h-4 w-4 text-slate-500" />
+          )}
+          <span>{isDark ? 'Mode Terang' : 'Mode Gelap'}</span>
+        </button>
+
+        <div className="flex items-center gap-3 px-2.5 pt-2 text-xs text-slate-500 dark:text-[#9aa0a6]">
+          <a href="/fitur" className="hover:underline">
+            Fitur
+          </a>
+          <span aria-hidden="true">·</span>
+          <a href="/panduan" className="hover:underline">
+            Panduan
+          </a>
+        </div>
+      </div>
+    </div>
+  );
+
+  const firstName = user?.displayName?.trim().split(/\s+/)[0] || '';
+
+  return (
+    <div className="flex h-dvh w-full overflow-hidden bg-white text-[#1f1f1f] dark:bg-[#131314] dark:text-[#e3e3e3]">
+      {/* Desktop Sidebar */}
+      {sidebarOpen && (
+        <aside
+          aria-label="Navigasi Percakapan"
+          className="hidden md:block w-[264px] shrink-0 border-r border-slate-200/80 dark:border-[#2e3033]"
+        >
+          {sidebarContent}
+        </aside>
+      )}
+
+      {/* Mobile Sidebar Drawer */}
+      {mobileSidebarOpen && (
+        <div className="fixed inset-0 z-40 flex md:hidden">
+          <div className="w-[272px] max-w-[85vw] shadow-xl">{sidebarContent}</div>
+          <button
+            type="button"
+            aria-label="Tutup latar sidebar"
+            onClick={() => setMobileSidebarOpen(false)}
+            className="flex-1 bg-black/40"
+          />
+        </div>
+      )}
+
+      {/* Main Workspace + Optional Split Canvas */}
+      <div className="flex min-w-0 flex-1 overflow-hidden">
+        <div
+          className={`flex min-w-0 flex-1 flex-col ${
+            canvasOpen ? 'hidden lg:flex lg:w-[52%]' : 'w-full'
+          }`}
+        >
+          {/* Borderless Gemini-Inspired Header */}
+          <header className="flex items-center justify-between gap-2 px-3 py-2.5 sm:px-5 sm:py-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.innerWidth < 768) {
+                    setMobileSidebarOpen(true);
+                  } else {
+                    setSidebarOpen((v) => !v);
+                  }
+                }}
+                aria-label="Buka atau tutup sidebar"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full text-slate-600 hover:bg-slate-100 dark:text-[#9aa0a6] dark:hover:bg-[#282a2c] transition-colors shrink-0"
+              >
+                <Menu className="h-5 w-5" />
+              </button>
+
+              <span className="font-display text-lg font-medium tracking-tight whitespace-nowrap truncate text-[#1f1f1f] dark:text-[#e3e3e3]">
+                IlhamGPT
+              </span>
+
+              {mode !== 'chat' && (
+                <span className="hidden sm:inline rounded-full bg-[#f0f4f9] px-2.5 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-[#1e1f20] dark:text-[#c4c7c5] whitespace-nowrap">
+                  {MODE_LABELS[mode]}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {activeMessages.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleExportConversation}
+                  aria-label="Ekspor percakapan ke Markdown"
+                  className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-[#1f1f1f] hover:bg-slate-50 dark:border-[#3c4043] dark:text-[#e3e3e3] dark:hover:bg-[#282a2c] whitespace-nowrap"
+                >
+                  <Download className="h-3.5 w-3.5 text-slate-500 dark:text-[#9aa0a6]" />
+                  <span>Ekspor</span>
+                </button>
+              )}
+
+              {(activeDataset || activeCanvas) && (
+                <button
+                  type="button"
+                  onClick={() => setCanvasOpen((v) => !v)}
+                  aria-label={canvasOpen ? 'Tutup Panel Canvas' : 'Buka Panel Canvas'}
+                  className="inline-flex h-8 sm:h-auto items-center gap-1.5 rounded-full border border-slate-200 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-[#1f1f1f] hover:bg-slate-50 dark:border-[#3c4043] dark:text-[#e3e3e3] dark:hover:bg-[#282a2c] whitespace-nowrap"
+                >
+                  {canvasOpen ? (
+                    <PanelRightClose className="h-3.5 w-3.5 text-[#1a73e8] dark:text-[#8ab4f8]" />
+                  ) : (
+                    <PanelRightOpen className="h-3.5 w-3.5 text-[#1a73e8] dark:text-[#8ab4f8]" />
+                  )}
+                  <span className="hidden min-[440px]:inline">Canvas</span>
+                </button>
+              )}
+
+              <GoogleSignInButton
+                user={user}
+                loading={authLoading}
+                onSignIn={handleSignIn}
+                onSignOut={handleSignOut}
+              />
+            </div>
+          </header>
+
+          {authError && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300">
+              <span>{authError}</span>
+              <div className="flex items-center gap-2 shrink-0">
+                {authSuggestNewTab && (
+                  <a
+                    href={typeof window !== 'undefined' ? window.location.href : '/'}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="rounded-full border border-red-300 bg-white px-2.5 py-0.5 font-medium text-red-700 hover:bg-red-100 dark:border-red-800 dark:bg-[#1e1f20] dark:text-red-300"
+                  >
+                    Buka di Tab Baru
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthError(null);
+                    setAuthSuggestNewTab(false);
+                  }}
+                  aria-label="Tutup pemberitahuan autentikasi"
+                  className="rounded p-0.5 hover:bg-red-100 dark:hover:bg-red-900/40"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {voiceNotice && (
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-[#f8fafc] px-4 py-1.5 text-xs text-slate-600 dark:border-[#2e3033] dark:bg-[#1e1f20] dark:text-[#9aa0a6]">
+              <span>{voiceNotice}</span>
+              <button
+                type="button"
+                onClick={() => setVoiceNotice(null)}
+                aria-label="Tutup pemberitahuan suara"
+                className="rounded p-0.5 hover:bg-slate-200 dark:hover:bg-[#282a2c]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Conversation Canvas Area */}
+          <main
+            className={`relative flex-1 overflow-y-auto px-4 sm:px-6 ${
+              dragOver ? 'ring-2 ring-inset ring-[#1a73e8]' : ''
+            }`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragOver(true);
+            }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragOver(false);
+              const file = e.dataTransfer.files?.[0];
+              if (file) handleFileProcess(file);
+            }}
+          >
+            {activeMessages.length === 0 ? (
+              <div className="mx-auto flex min-h-full max-w-3xl flex-col justify-center py-8 sm:py-12">
+                <div className="space-y-1.5 px-1">
+                  <div className="flex items-center gap-2 text-sm font-medium text-[#1a73e8] dark:text-[#8ab4f8]">
+                    <Sparkles className="h-4 w-4" />
+                    <span>Halo{firstName ? `, ${firstName}` : ''}</span>
+                  </div>
+                  <h1 className="font-display text-[28px] leading-tight font-medium tracking-tight text-[#1f1f1f] sm:text-4xl dark:text-[#e3e3e3]">
+                    Ada yang bisa dibantu?
+                  </h1>
+                </div>
+
+                {/* Compact Natural Suggestion Chips */}
+                <div className="mt-6 flex flex-wrap gap-2 px-1">
+                  <button
+                    type="button"
+                    onClick={handleRunSampleAnalysis}
+                    className="inline-flex items-center gap-2 rounded-full border border-slate-200/90 bg-[#f8fafc] px-3.5 py-2 text-xs sm:text-sm font-medium text-[#1f1f1f] hover:border-[#1a73e8]/40 hover:bg-[#f0f4f9] dark:border-[#2e3033] dark:bg-[#1e1f20] dark:text-[#e3e3e3] dark:hover:bg-[#282a2c] transition-colors"
+                  >
+                    <BarChart3 className="h-3.5 w-3.5 text-[#1a73e8] dark:text-[#8ab4f8]" />
+                    <span>Analisis penjualan Nusantara</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      sendMessage(
+                        'Bantu susun sapaan dan pengenalan bisnis yang sopan dalam Bahasa Jawa Krama serta padanannya dalam Bahasa Sunda.',
+                        'chat'
+                      )
+                    }
+                    className="inline-flex items-center gap-2 rounded-full border border-slate-200/90 bg-[#f8fafc] px-3.5 py-2 text-xs sm:text-sm font-medium text-[#1f1f1f] hover:border-[#1a73e8]/40 hover:bg-[#f0f4f9] dark:border-[#2e3033] dark:bg-[#1e1f20] dark:text-[#e3e3e3] dark:hover:bg-[#282a2c] transition-colors"
+                  >
+                    <BookOpen className="h-3.5 w-3.5 text-[#1a73e8] dark:text-[#8ab4f8]" />
+                    <span>Tulis dalam Jawa Krama</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      sendMessage(
+                        'Rangkum perkembangan terbaru ekosistem AI dan ekonomi digital Indonesia di tahun 2026 lengkap dengan sumber terverifikasi.',
+                        'research'
+                      )
+                    }
+                    className="inline-flex items-center gap-2 rounded-full border border-slate-200/90 bg-[#f8fafc] px-3.5 py-2 text-xs sm:text-sm font-medium text-[#1f1f1f] hover:border-[#1a73e8]/40 hover:bg-[#f0f4f9] dark:border-[#2e3033] dark:bg-[#1e1f20] dark:text-[#e3e3e3] dark:hover:bg-[#282a2c] transition-colors"
+                  >
+                    <Globe className="h-3.5 w-3.5 text-[#1a73e8] dark:text-[#8ab4f8]" />
+                    <span>Riset ekonomi Indonesia terkini</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      sendMessage(
+                        'Buatkan query PostgreSQL untuk menghitung total pendapatan bulanan per wilayah dan pertumbuhan month-over-month menggunakan CTE dan window function.',
+                        'coder'
+                      )
+                    }
+                    className="inline-flex items-center gap-2 rounded-full border border-slate-200/90 bg-[#f8fafc] px-3.5 py-2 text-xs sm:text-sm font-medium text-[#1f1f1f] hover:border-[#1a73e8]/40 hover:bg-[#f0f4f9] dark:border-[#2e3033] dark:bg-[#1e1f20] dark:text-[#e3e3e3] dark:hover:bg-[#282a2c] transition-colors"
+                  >
+                    <Code2 className="h-3.5 w-3.5 text-[#1a73e8] dark:text-[#8ab4f8]" />
+                    <span>Buat query SQL analitik</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <ChatMessageList
+                  messages={activeMessages}
+                  modeLabels={MODE_LABELS}
+                  isStreaming={isStreaming}
+                  onRetryMessage={handleRegenerateOrRetry}
+                  onRegenerateMessage={handleRegenerateOrRetry}
+                  onEditUserMessage={handleEditUserMessage}
+                  onOpenCanvas={(artifact) => {
+                    setActiveCanvas(artifact);
+                    setCanvasOpen(true);
+                  }}
+                />
+                <div ref={messagesEndRef} />
+              </>
+            )}
+          </main>
+
+          {/* Clean Unified Gemini-Style Bottom Composer */}
+          <div className="px-3 pb-3 pt-1.5 sm:px-6 sm:pb-4">
+            <div ref={composerToolbarRef} className="relative mx-auto max-w-3xl">
+              {/* Plus Menu Popover (File, Connector, Sample Dataset) */}
+              {openPopover === 'plus' && (
+                <div
+                  role="menu"
+                  aria-label="Menu lampiran dan sumber data"
+                  className="absolute bottom-full left-0 z-30 mb-2 w-64 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-lg dark:border-[#3c4043] dark:bg-[#1e1f20]"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setOpenPopover(null);
+                      fileInputRef.current?.click();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[#1f1f1f] hover:bg-slate-100 dark:text-[#e3e3e3] dark:hover:bg-[#282a2c]"
+                  >
+                    <Upload className="h-4 w-4 text-[#1a73e8] dark:text-[#8ab4f8]" />
+                    <span>Unggah file, gambar, CSV/Excel</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setOpenPopover(null);
+                      setConnectorTab('fetch');
+                      setConnectorModalOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[#1f1f1f] hover:bg-slate-100 dark:text-[#e3e3e3] dark:hover:bg-[#282a2c]"
+                  >
+                    <Database className="h-4 w-4 text-[#1a73e8] dark:text-[#8ab4f8]" />
+                    <span>Konektor Data & REST API</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setOpenPopover(null);
+                      handleRunSampleAnalysis();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[#1f1f1f] hover:bg-slate-100 dark:text-[#e3e3e3] dark:hover:bg-[#282a2c]"
+                  >
+                    <BarChart3 className="h-4 w-4 text-[#1a73e8] dark:text-[#8ab4f8]" />
+                    <span>Contoh Dataset Niaga</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Tools / Mode Popover */}
+              {openPopover === 'tools' && (
+                <div
+                  role="menu"
+                  aria-label="Pilih mode kecerdasan"
+                  className="absolute bottom-full left-10 z-30 mb-2 w-60 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-lg dark:border-[#3c4043] dark:bg-[#1e1f20]"
+                >
+                  {[
+                    { id: 'chat' as ChatMode, label: 'Otomatis (Chat Cerdas)', icon: Sparkles },
+                    { id: 'research' as ChatMode, label: 'Riset Web Real-Time', icon: Globe },
+                    { id: 'analyst' as ChatMode, label: 'Analisis Data & Grafik', icon: BarChart3 },
+                    { id: 'coder' as ChatMode, label: 'Kode & Query SQL', icon: Code2 },
+                  ].map((item) => {
+                    const Icon = item.icon;
+                    const active = mode === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={active}
+                        onClick={() => {
+                          setMode(item.id);
+                          setOpenPopover(null);
+                        }}
+                        className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-[#1f1f1f] hover:bg-slate-100 dark:text-[#e3e3e3] dark:hover:bg-[#282a2c]"
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <Icon className="h-4 w-4 text-[#1a73e8] dark:text-[#8ab4f8]" />
+                          <span>{item.label}</span>
+                        </span>
+                        {active && <Check className="h-3.5 w-3.5 text-[#1a73e8] dark:text-[#8ab4f8]" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Reasoning Depth Popover */}
+              {openPopover === 'depth' && (
+                <div
+                  role="menu"
+                  aria-label="Pilih kedalaman penalaran"
+                  className="absolute bottom-full right-14 z-30 mb-2 w-56 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-lg dark:border-[#3c4043] dark:bg-[#1e1f20]"
+                >
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={depth === 'fast'}
+                    onClick={() => {
+                      setDepth('fast');
+                      setOpenPopover(null);
+                    }}
+                    className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-[#282a2c]"
+                  >
+                    <div>
+                      <div className="text-xs font-medium text-[#1f1f1f] dark:text-[#e3e3e3]">
+                        Cepat
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-[#9aa0a6]">
+                        Respons instan sehari-hari
+                      </div>
+                    </div>
+                    {depth === 'fast' && (
+                      <Check className="h-3.5 w-3.5 text-[#1a73e8] dark:text-[#8ab4f8]" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={depth === 'deep'}
+                    onClick={() => {
+                      setDepth('deep');
+                      setOpenPopover(null);
+                    }}
+                    className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-[#282a2c]"
+                  >
+                    <div>
+                      <div className="text-xs font-medium text-[#1f1f1f] dark:text-[#e3e3e3]">
+                        Mendalam
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-[#9aa0a6]">
+                        Penalaran kompleks & teliti
+                      </div>
+                    </div>
+                    {depth === 'deep' && (
+                      <Check className="h-3.5 w-3.5 text-[#1a73e8] dark:text-[#8ab4f8]" />
+                    )}
+                  </button>
+                </div>
+              )}
+
+              <div className="rounded-[26px] border border-slate-200/80 bg-[#f0f4f9] px-3 py-2.5 sm:px-4 sm:py-3 transition-colors focus-within:border-[#1a73e8]/60 focus-within:bg-white dark:border-[#3c4043] dark:bg-[#1e1f20] dark:focus-within:border-[#8ab4f8]/60">
+                {/* Active context bar (dataset / file attachment) */}
+                {(activeDataset || attachment || textFileContext) && (
+                  <div className="mb-2 flex flex-wrap items-center gap-2 border-b border-slate-200/80 pb-2 text-xs dark:border-[#2e3033]">
+                    {activeDataset && (
+                      <div className="inline-flex items-center gap-2 rounded-lg bg-white px-2.5 py-1 text-[#1f1f1f] border border-slate-200 dark:bg-[#282a2c] dark:border-[#3c4043] dark:text-[#e3e3e3]">
+                        <span>
+                          Dataset: {activeDataset.name} ({activeDataset.rowCount} baris)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setCanvasOpen(true)}
+                          className="text-[#1a73e8] hover:underline dark:text-[#8ab4f8]"
+                        >
+                          Lihat Canvas
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveDataset(null)}
+                          aria-label="Hapus dataset aktif"
+                          className="text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+
+                    {attachment && (
+                      <div className="inline-flex items-center gap-2 rounded-lg bg-white px-2.5 py-1 text-[#1f1f1f] border border-slate-200 dark:bg-[#282a2c] dark:border-[#3c4043] dark:text-[#e3e3e3]">
+                        {attachment.previewUrl && (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={attachment.previewUrl}
+                            alt={attachment.name}
+                            className="h-6 w-6 rounded object-cover"
+                          />
+                        )}
+                        <span className="max-w-[160px] truncate">Lampiran: {attachment.name}</span>
+                        <button
+                          type="button"
+                          onClick={() => setAttachment(null)}
+                          aria-label="Hapus lampiran"
+                          className="text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+
+                    {textFileContext && (
+                      <div className="inline-flex items-center gap-2 rounded-lg bg-white px-2.5 py-1 text-[#1f1f1f] border border-slate-200 dark:bg-[#282a2c] dark:border-[#3c4043] dark:text-[#e3e3e3]">
+                        <span>Dokumen: {textFileContext.name}</span>
+                        <button
+                          type="button"
+                          onClick={() => setTextFileContext(null)}
+                          aria-label="Hapus dokumen lampiran"
+                          className="text-slate-400 hover:text-slate-700"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <textarea
+                  ref={textareaRef}
+                  rows={1}
+                  value={inputText}
+                  onChange={(e) => setInputText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      sendMessage();
+                    }
+                  }}
+                  placeholder="Tanyakan apa saja..."
+                  aria-label="Kolom perintah IlhamGPT"
+                  className="max-h-40 w-full resize-none bg-transparent px-1.5 py-1 text-[15px] text-[#1f1f1f] placeholder:text-slate-500 focus:outline-none dark:text-[#e3e3e3] dark:placeholder:text-[#9aa0a6]"
+                />
+
+                <div className="mt-1.5 flex items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-1 min-w-0">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".csv,.tsv,.xlsx,.xls,.json,.txt,.md,.sql,.py,.pdf,image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) handleFileProcess(file);
+                        e.target.value = '';
+                      }}
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOpenPopover((prev) => (prev === 'plus' ? null : 'plus'))
+                      }
+                      aria-label="Tambah lampiran atau data"
+                      aria-expanded={openPopover === 'plus'}
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-full text-slate-600 hover:bg-slate-200/70 dark:text-[#c4c7c5] dark:hover:bg-[#282a2c] transition-colors shrink-0"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOpenPopover((prev) => (prev === 'tools' ? null : 'tools'))
+                      }
+                      aria-label="Pilih mode kecerdasan"
+                      aria-expanded={openPopover === 'tools'}
+                      className={`inline-flex h-8 items-center gap-1.5 rounded-full text-xs font-medium text-slate-600 hover:bg-slate-200/70 dark:text-[#c4c7c5] dark:hover:bg-[#282a2c] transition-colors whitespace-nowrap shrink-0 ${
+                        mode === 'chat' ? 'px-2.5' : 'px-2 sm:px-2.5'
+                      }`}
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5" />
+                      <span className={mode === 'chat' ? 'inline' : 'hidden sm:inline'}>Alat</span>
+                    </button>
+
+                    {mode !== 'chat' && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#d3e3fd] px-2.5 py-1 text-[11px] font-medium text-[#041e49] dark:bg-[#004a77] dark:text-[#c2e7ff] whitespace-nowrap shrink-0">
+                        <span>{MODE_LABELS[mode]}</span>
+                        <button
+                          type="button"
+                          onClick={() => setMode('chat')}
+                          aria-label={`Nonaktifkan mode ${MODE_LABELS[mode]}`}
+                          className="rounded-full p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOpenPopover((prev) => (prev === 'depth' ? null : 'depth'))
+                      }
+                      aria-label="Kedalaman Penalaran"
+                      aria-expanded={openPopover === 'depth'}
+                      className="inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-200/70 dark:text-[#c4c7c5] dark:hover:bg-[#282a2c] transition-colors whitespace-nowrap"
+                    >
+                      <span>{depth === 'deep' ? 'Mendalam' : 'Cepat'}</span>
+                      <ChevronDown className="h-3 w-3 opacity-75" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleToggleVoiceInput}
+                      aria-label={isListening ? 'Hentikan dikte suara' : 'Input suara mikrofon'}
+                      className={`inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors ${
+                        isListening
+                          ? 'bg-[#1a73e8]/15 text-[#1a73e8] dark:bg-[#8ab4f8]/20 dark:text-[#8ab4f8]'
+                          : 'text-slate-600 hover:bg-slate-200/70 dark:text-[#c4c7c5] dark:hover:bg-[#282a2c]'
+                      }`}
+                    >
+                      {isListening ? (
+                        <MicOff className="h-4 w-4" />
+                      ) : (
+                        <Mic className="h-4 w-4" />
+                      )}
+                    </button>
+
+                    {isStreaming ? (
+                      <button
+                        type="button"
+                        onClick={() => abortControllerRef.current?.abort()}
+                        aria-label="Hentikan generasi jawaban"
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#1f1f1f] text-white hover:opacity-90 dark:bg-[#e3e3e3] dark:text-[#131314]"
+                      >
+                        <Square className="h-3.5 w-3.5 fill-current" />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={!inputText.trim()}
+                        onClick={() => sendMessage()}
+                        aria-label="Kirim pesan"
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#1a73e8] text-white hover:bg-[#1557b0] disabled:bg-slate-300/80 disabled:text-slate-500 dark:bg-[#8ab4f8] dark:text-[#131314] dark:disabled:bg-[#282a2c] dark:disabled:text-[#5f6368] transition-colors"
+                      >
+                        <ArrowUp className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <p className="mt-1.5 text-center text-[11px] text-slate-400 dark:text-[#8e918f]">
+                IlhamGPT dapat keliru. Periksa informasi penting.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Split-Screen Right Canvas Panel */}
+        {canvasOpen && (
+          <div className="w-full lg:w-[48%] shrink-0">
+            <CanvasPanel
+              artifact={activeCanvas}
+              dataset={activeDataset}
+              onClose={() => setCanvasOpen(false)}
+              onOpenWebhook={(summary) => {
+                setConnectorTab('webhook');
+                setConnectorSummary(summary);
+                setConnectorModalOpen(true);
+              }}
+            />
+          </div>
+        )}
+      </div>
+
+      {/* Data Connector & Webhook Modal */}
+      {connectorModalOpen && (
+        <ConnectorModal
+          open={connectorModalOpen}
+          initialTab={connectorTab}
+          initialSummary={connectorSummary}
+          isSignedIn={Boolean(user)}
+          savedConnectors={savedConnectors}
+          onClose={() => setConnectorModalOpen(false)}
+          onDatasetFetched={(ds) => {
+            setActiveDataset(ds);
+            setMode('analyst');
+            setActiveCanvas(
+              ds.recommendedChart
+                ? {
+                    id: `canvas_${Date.now()}`,
+                    kind: 'chart',
+                    title: ds.name,
+                    chart: ds.recommendedChart,
+                  }
+                : null
+            );
+            setCanvasOpen(true);
+          }}
+          onTextFetched={(name, preview) => {
+            setTextFileContext({ name, content: preview });
+          }}
+          onSaveConnector={handleSaveConnector}
+          onDeleteConnector={handleDeleteConnector}
+        />
+      )}
+    </div>
+  );
+}

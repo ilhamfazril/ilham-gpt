@@ -1,0 +1,345 @@
+'use client';
+
+import {
+  BarChart3,
+  Check,
+  Copy,
+  Download,
+  Pencil,
+  RotateCcw,
+  Sparkles,
+  Square,
+  Volume2,
+} from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { stripMarkdownForSpeech } from '@/lib/guest-storage';
+import type { CanvasArtifact, ChatMessage, ChatMode } from '@/lib/types';
+import { MarkdownRenderer } from './MarkdownRenderer';
+
+interface ChatMessageListProps {
+  messages: ChatMessage[];
+  modeLabels: Record<ChatMode, string>;
+  isStreaming: boolean;
+  onRetryMessage: (assistantMsgId: string) => void;
+  onRegenerateMessage: (assistantMsgId: string) => void;
+  onEditUserMessage: (userMsgId: string, newContent: string) => void;
+  onOpenCanvas: (artifact: CanvasArtifact) => void;
+}
+
+export function ChatMessageList({
+  messages,
+  modeLabels,
+  isStreaming,
+  onRetryMessage,
+  onRegenerateMessage,
+  onEditUserMessage,
+  onOpenCanvas,
+}: ChatMessageListProps) {
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+  const [hasSpeechSynthesis, setHasSpeechSynthesis] = useState(false);
+
+  useEffect(() => {
+    setHasSpeechSynthesis(typeof window !== 'undefined' && 'speechSynthesis' in window);
+  }, []);
+
+  const handleCopyMessage = async (msgId: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedMsgId(msgId);
+      setTimeout(() => setCopiedMsgId((prev) => (prev === msgId ? null : prev)), 1800);
+    } catch {
+      // Ignore clipboard failure in restricted iframe
+    }
+  };
+
+  const handleSpeakMessage = (msgId: string, markdown: string) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const synth = window.speechSynthesis;
+    if (speakingMsgId === msgId) {
+      synth.cancel();
+      setSpeakingMsgId(null);
+      return;
+    }
+
+    synth.cancel();
+    const cleanText = stripMarkdownForSpeech(markdown);
+    if (!cleanText) return;
+
+    const utterance = new SpeechSynthesisUtterance(cleanText);
+    const voices = synth.getVoices();
+    const idVoice = voices.find((v) => v.lang.toLowerCase().startsWith('id'));
+    if (idVoice) utterance.voice = idVoice;
+    utterance.lang = 'id-ID';
+    utterance.rate = 1.0;
+    utterance.onend = () => setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
+    utterance.onerror = () => setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
+
+    setSpeakingMsgId(msgId);
+    synth.speak(utterance);
+  };
+
+  const handleDownloadMessageMd = (msg: ChatMessage) => {
+    const blob = new Blob([msg.content], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ilhamgpt-jawaban-${msg.id}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-6 py-5 sm:py-7">
+      {messages.map((msg) => (
+        <div
+          key={msg.id}
+          className={msg.role === 'user' ? 'flex justify-end' : 'flex justify-start'}
+        >
+          {msg.role === 'user' ? (
+            <div className="group flex max-w-[88%] flex-col items-end gap-1">
+              {editingMsgId === msg.id ? (
+                <div className="w-full min-w-[260px] sm:min-w-[380px] rounded-2xl border border-[#1a73e8] bg-white p-3 dark:border-[#8ab4f8] dark:bg-[#1e1f20]">
+                  <textarea
+                    rows={3}
+                    value={editDraft}
+                    onChange={(e) => setEditDraft(e.target.value)}
+                    aria-label="Edit pesan Anda"
+                    className="w-full resize-none bg-transparent text-sm text-[#1f1f1f] focus:outline-none dark:text-[#e3e3e3]"
+                  />
+                  <div className="mt-2 flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingMsgId(null)}
+                      className="rounded-lg px-3 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-[#9aa0a6] dark:hover:bg-[#282a2c]"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!editDraft.trim()}
+                      onClick={() => {
+                        const trimmed = editDraft.trim();
+                        if (!trimmed) return;
+                        setEditingMsgId(null);
+                        onEditUserMessage(msg.id, trimmed);
+                      }}
+                      className="rounded-lg bg-[#1a73e8] px-3 py-1 text-xs font-medium text-white hover:bg-[#1557b0] disabled:opacity-50 dark:bg-[#8ab4f8] dark:text-[#131314]"
+                    >
+                      Simpan & Kirim
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="rounded-3xl bg-[#f0f4f9] px-4 py-2.5 text-[15px] leading-relaxed text-[#1f1f1f] dark:bg-[#282a2c] dark:text-[#e3e3e3]">
+                    {msg.attachmentPreview && msg.attachmentPreview.mimeType.startsWith('image/') && (
+                      <div className="mb-2 overflow-hidden rounded-xl border border-slate-200 dark:border-[#3c4043]">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={msg.attachmentPreview.dataUrl}
+                          alt={msg.attachmentPreview.name}
+                          className="max-h-52 w-auto object-contain"
+                        />
+                      </div>
+                    )}
+                    {msg.datasetName && !msg.attachmentPreview?.mimeType.startsWith('image/') && (
+                      <p className="mb-1.5 text-xs font-medium text-[#1a73e8] dark:text-[#8ab4f8]">
+                        Lampiran: {msg.datasetName}
+                      </p>
+                    )}
+                    <p className="whitespace-pre-wrap">{msg.content}</p>
+                  </div>
+
+                  {!isStreaming && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingMsgId(msg.id);
+                        setEditDraft(msg.content);
+                      }}
+                      aria-label="Edit pesan"
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-slate-400 opacity-75 hover:bg-slate-100 hover:text-slate-700 hover:opacity-100 dark:text-[#9aa0a6] dark:hover:bg-[#282a2c] dark:hover:text-[#e3e3e3]"
+                    >
+                      <Pencil className="h-3 w-3" />
+                      <span>Edit</span>
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          ) : (
+            <div className="w-full space-y-2">
+              <div className="flex items-center gap-2 text-xs font-medium text-slate-500 dark:text-[#9aa0a6]">
+                <Sparkles
+                  aria-hidden="true"
+                  className="h-3.5 w-3.5 text-[#1a73e8] dark:text-[#8ab4f8]"
+                />
+                <span className="font-display text-[#1f1f1f] dark:text-[#e3e3e3]">
+                  IlhamGPT
+                </span>
+                {msg.mode && msg.mode !== 'chat' && (
+                  <span className="rounded-full bg-[#f0f4f9] px-2 py-0.5 text-[11px] text-slate-600 dark:bg-[#282a2c] dark:text-[#c4c7c5]">
+                    {modeLabels[msg.mode]}
+                  </span>
+                )}
+              </div>
+
+              {msg.error ? (
+                <div className="space-y-2">
+                  <div className="ilham-prose text-[15px] leading-relaxed text-[#1f1f1f] dark:text-[#e3e3e3]">
+                    <p>{msg.error}</p>
+                  </div>
+                  {!isStreaming && (
+                    <div className="flex items-center gap-1 text-xs text-slate-500 dark:text-[#9aa0a6]">
+                      <button
+                        type="button"
+                        onClick={() => onRetryMessage(msg.id)}
+                        aria-label="Buat ulang jawaban"
+                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 hover:bg-slate-100 hover:text-[#1f1f1f] dark:hover:bg-[#282a2c] dark:hover:text-[#e3e3e3] transition-colors"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>Buat Ulang</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : msg.isStreaming && !msg.content ? (
+                <div className="flex items-center gap-2.5 text-sm text-slate-500 dark:text-[#9aa0a6]">
+                  <span
+                    aria-hidden="true"
+                    className="inline-block h-2 w-2 rounded-full bg-[#1a73e8] animate-pulse dark:bg-[#8ab4f8]"
+                  />
+                  <span>{msg.statusNote || 'Menyusun jawaban...'}</span>
+                </div>
+              ) : (
+                <MarkdownRenderer
+                  content={msg.content}
+                  onOpenCodeInCanvas={onOpenCanvas}
+                />
+              )}
+
+              {msg.webSearchDegraded && !msg.error && (
+                <p className="rounded-lg border border-slate-200 bg-[#f8fafc] px-3 py-2 text-xs text-slate-600 dark:border-[#2e3033] dark:bg-[#1e1f20] dark:text-[#9aa0a6]">
+                  Catatan: Penelusuran web langsung sedang padat saat permintaan dikirim, sehingga
+                  jawaban disusun dari pengetahuan internal model. Klik{' '}
+                  <button
+                    type="button"
+                    onClick={() => onRegenerateMessage(msg.id)}
+                    className="font-medium text-[#1a73e8] hover:underline dark:text-[#8ab4f8]"
+                  >
+                    Buat Ulang
+                  </button>{' '}
+                  untuk mencoba pencarian web lagi.
+                </p>
+              )}
+
+              {msg.canvas && (
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => onOpenCanvas(msg.canvas!)}
+                    className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-[#f8fafc] px-3.5 py-2 text-xs font-medium text-[#1f1f1f] hover:border-[#1a73e8]/50 hover:bg-[#f0f4f9] dark:border-[#3c4043] dark:bg-[#1e1f20] dark:text-[#e3e3e3] dark:hover:bg-[#282a2c] transition-colors"
+                  >
+                    <BarChart3 className="h-3.5 w-3.5 text-[#1a73e8] dark:text-[#8ab4f8]" />
+                    <span>Buka di Panel Canvas: {msg.canvas.title}</span>
+                  </button>
+                </div>
+              )}
+
+              {msg.sources && msg.sources.length > 0 && (
+                <div className="pt-1 text-xs text-slate-500 dark:text-[#9aa0a6]">
+                  <span className="font-medium text-slate-700 dark:text-[#c4c7c5]">
+                    Sumber:{' '}
+                  </span>
+                  {msg.sources.map((src, idx) => (
+                    <span key={src.uri}>
+                      {idx > 0 && <span aria-hidden="true"> · </span>}
+                      <a
+                        href={src.uri}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="underline underline-offset-2 hover:text-[#1a73e8] dark:hover:text-[#8ab4f8]"
+                      >
+                        {src.title}
+                      </a>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {/* World-class AI message action bar */}
+              {!msg.isStreaming && !msg.error && msg.content && (
+                <div className="flex flex-wrap items-center gap-1 pt-0.5 text-xs text-slate-500 dark:text-[#9aa0a6]">
+                  <button
+                    type="button"
+                    onClick={() => handleCopyMessage(msg.id, msg.content)}
+                    aria-label="Salin jawaban"
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 hover:bg-slate-100 hover:text-[#1f1f1f] dark:hover:bg-[#282a2c] dark:hover:text-[#e3e3e3] transition-colors"
+                  >
+                    {copiedMsgId === msg.id ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-[#0f9d58]" />
+                        <span className="text-[#0f9d58]">Disalin</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        <span>Salin</span>
+                      </>
+                    )}
+                  </button>
+
+                  {!isStreaming && (
+                    <button
+                      type="button"
+                      onClick={() => onRegenerateMessage(msg.id)}
+                      aria-label="Buat ulang jawaban"
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 hover:bg-slate-100 hover:text-[#1f1f1f] dark:hover:bg-[#282a2c] dark:hover:text-[#e3e3e3] transition-colors"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>Buat Ulang</span>
+                    </button>
+                  )}
+
+                  {hasSpeechSynthesis && (
+                    <button
+                      type="button"
+                      onClick={() => handleSpeakMessage(msg.id, msg.content)}
+                      aria-label={speakingMsgId === msg.id ? 'Hentikan suara' : 'Bacakan jawaban'}
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 hover:bg-slate-100 hover:text-[#1f1f1f] dark:hover:bg-[#282a2c] dark:hover:text-[#e3e3e3] transition-colors"
+                    >
+                      {speakingMsgId === msg.id ? (
+                        <>
+                          <Square className="h-3 w-3 fill-current text-[#1a73e8] dark:text-[#8ab4f8]" />
+                          <span>Hentikan</span>
+                        </>
+                      ) : (
+                        <>
+                          <Volume2 className="h-3.5 w-3.5" />
+                          <span>Bacakan</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadMessageMd(msg)}
+                    aria-label="Unduh jawaban sebagai Markdown"
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 hover:bg-slate-100 hover:text-[#1f1f1f] dark:hover:bg-[#282a2c] dark:hover:text-[#e3e3e3] transition-colors"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>.md</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}

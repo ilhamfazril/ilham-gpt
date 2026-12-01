@@ -1,0 +1,119 @@
+import type { Metadata } from 'next';
+import { DM_Sans, JetBrains_Mono, Plus_Jakarta_Sans } from 'next/font/google';
+import './globals.css';
+
+const plusJakartaSans = Plus_Jakarta_Sans({
+  subsets: ['latin'],
+  weight: ['500', '600', '700'],
+  variable: '--font-heading',
+  display: 'swap',
+});
+
+const dmSans = DM_Sans({
+  subsets: ['latin'],
+  weight: ['400', '500', '600'],
+  variable: '--font-body',
+  display: 'swap',
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ['latin'],
+  weight: ['400', '500'],
+  variable: '--font-code',
+  display: 'swap',
+});
+
+const appUrl = process.env.APP_URL || 'http://localhost:3000';
+const siteTitle = 'IlhamGPT – Platform AI & Analisis Data Canggih Indonesia';
+const siteDescription =
+  'Platform kecerdasan buatan berbahasa Indonesia yang menguasai bahasa daerah Nusantara dan global, dilengkapi analisis data interaktif dan riset web real-time.';
+
+export const metadata: Metadata = {
+  metadataBase: new URL(appUrl),
+  title: {
+    default: siteTitle,
+    template: '%s | IlhamGPT',
+  },
+  description: siteDescription,
+  keywords: [
+    'IlhamGPT',
+    'AI Indonesia',
+    'Kecerdasan Buatan Indonesia',
+    'Analisis Data AI',
+    'AI Bahasa Daerah Nusantara',
+    'Visualisasi Data CSV Excel',
+  ],
+  alternates: {
+    canonical: '/',
+  },
+  openGraph: {
+    type: 'website',
+    locale: 'id_ID',
+    siteName: 'IlhamGPT',
+    title: siteTitle,
+    description: siteDescription,
+    url: '/',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: siteTitle,
+    description: siteDescription,
+  },
+  robots: {
+    index: true,
+    follow: true,
+  },
+};
+
+const jsonLdData = {
+  '@context': 'https://schema.org',
+  '@type': 'WebApplication',
+  name: 'IlhamGPT',
+  applicationCategory: 'BusinessApplication',
+  operatingSystem: 'All',
+  inLanguage: ['id', 'en', 'jv', 'su'],
+  description: siteDescription,
+  offers: {
+    '@type': 'Offer',
+    price: '0',
+    priceCurrency: 'IDR',
+  },
+};
+
+const themeInitScript = `
+(function() {
+  try {
+    var saved = localStorage.getItem('ilhamgpt-theme');
+    if (saved === 'dark') {
+      document.documentElement.classList.add('dark');
+    } else if (!saved && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+      document.documentElement.classList.add('dark');
+    }
+  } catch (e) {}
+})();
+`;
+
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
+  return (
+    <html
+      lang="id"
+      suppressHydrationWarning
+      className={`${plusJakartaSans.variable} ${dmSans.variable} ${jetbrainsMono.variable}`}
+    >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+      </head>
+      <body className="min-h-screen antialiased selection:bg-[#1a73e8]/20 selection:text-[#1a73e8] dark:selection:bg-[#8ab4f8]/20 dark:selection:text-[#8ab4f8]">
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdData) }}
+        />
+        {children}
+      </body>
+    </html>
+  );
+}
