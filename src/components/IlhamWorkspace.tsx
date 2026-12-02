@@ -41,7 +41,10 @@ import {
 } from '@/lib/data-analyzer';
 import {
   formatConversationAsMarkdown,
+  loadAccountConversations,
   loadGuestConversations,
+  mergeAccountConversations,
+  saveAccountConversations,
   saveGuestConversations,
 } from '@/lib/guest-storage';
 import type {
@@ -55,7 +58,7 @@ import type {
   ReasoningDepth,
 } from '@/lib/types';
 import { ChatMessageList } from './ChatMessageList';
-import { GoogleSignInButton } from './GoogleSignInButton';
+import { type AccountSyncMode, GoogleSignInButton } from './GoogleSignInButton';
 
 const CanvasPanel = dynamic(
   () => import('./CanvasPanel').then((mod) => mod.CanvasPanel),
@@ -142,7 +145,9 @@ export function IlhamWorkspace() {
   const [guestLoaded, setGuestLoaded] = useState(false);
   const [openPopover, setOpenPopover] = useState<'plus' | 'tools' | 'depth' | null>(null);
   const [pendingDeleteConv, setPendingDeleteConv] = useState<ConversationItem | null>(null);
+  const [accountSyncMode, setAccountSyncMode] = useState<AccountSyncMode>('local');
 
+  const activeUidRef = useRef<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
@@ -225,10 +230,18 @@ export function IlhamWorkspace() {
     setGuestLoaded(true);
   }, []);
 
-  // Persist guest conversations automatically when signed out
+  // Persist guest or per-account conversations automatically
   useEffect(() => {
-    if (!guestLoaded || user || isStreaming) return;
-    saveGuestConversations(conversations);
+    if (!guestLoaded || isStreaming) return;
+    if (user) {
+      if (activeUidRef.current === user.uid) {
+        saveAccountConversations(user.uid, conversations);
+      }
+      return;
+    }
+    if (activeUidRef.current === null) {
+      saveGuestConversations(conversations);
+    }
   }, [conversations, guestLoaded, user, isStreaming]);
 
   const toggleTheme = () => {
@@ -242,47 +255,55 @@ export function IlhamWorkspace() {
     }
   };
 
-  // Fetch Cloud SQL data when signed in
-  const syncFromCloudSql = useCallback(async (firebaseUser: User) => {
-    try {
-      const token = await firebaseUser.getIdToken();
-      const [convRes, connRes] = await Promise.all([
-        fetch('/api/conversations', {
-          headers: { Authorization: `Bearer ${token}` },
-        }),
-        fetch('/api/connectors', {
-          headers: { Authorization: `Bearer ${token}` },
-        }),
-      ]);
+  // Fetch Cloud SQL data when signed in, keeping per-account local fallback intact
+  const syncFromCloudSql = useCallback(
+    async (firebaseUser: User, cachedForAccount: ConversationItem[]) => {
+      try {
+        const token = await firebaseUser.getIdToken();
+        const [convRes, connRes] = await Promise.all([
+          fetch('/api/conversations', {
+            headers: { Authorization: `Bearer ${token}` },
+          }),
+          fetch('/api/connectors', {
+            headers: { Authorization: `Bearer ${token}` },
+          }),
+        ]);
 
-      if (convRes.ok) {
-        const data = (await convRes.json()) as {
-          conversations?: Array<{
-            id: number;
-            title: string;
-            mode: string;
-            updatedAt: string;
-          }>;
-        };
-        const mapped: ConversationItem[] = (data.conversations ?? []).map((c) => ({
-          id: `db_${c.id}`,
-          dbId: c.id,
-          title: c.title,
-          mode: (c.mode as ChatMode) || 'chat',
-          messages: [],
-          updatedAt: c.updatedAt,
-        }));
-        setConversations(mapped);
-      }
+        if (convRes.ok) {
+          const data = (await convRes.json()) as {
+            conversations?: Array<{
+              id: number;
+              title: string;
+              mode: string;
+              updatedAt: string;
+            }>;
+          };
+          const mapped: ConversationItem[] = (data.conversations ?? []).map((c) => ({
+            id: `db_${c.id}`,
+            dbId: c.id,
+            title: c.title,
+            mode: (c.mode as ChatMode) || 'chat',
+            messages: [],
+            updatedAt: c.updatedAt,
+          }));
+          const merged = mergeAccountConversations(mapped, cachedForAccount);
+          setConversations(merged);
+          saveAccountConversations(firebaseUser.uid, merged);
+          setAccountSyncMode('cloud');
+        } else {
+          setAccountSyncMode('local');
+        }
 
-      if (connRes.ok) {
-        const cData = (await connRes.json()) as { connectors?: ConnectorRecord[] };
-        setSavedConnectors(cData.connectors ?? []);
+        if (connRes.ok) {
+          const cData = (await connRes.json()) as { connectors?: ConnectorRecord[] };
+          setSavedConnectors(cData.connectors ?? []);
+        }
+      } catch {
+        setAccountSyncMode('local');
       }
-    } catch {
-      // Fail gracefully without blocking workspace
-    }
-  }, []);
+    },
+    []
+  );
 
   useEffect(() => {
     let active = true;
@@ -301,9 +322,29 @@ export function IlhamWorkspace() {
         unsub = onAuthStateChanged(client.auth, (firebaseUser) => {
           setUser(firebaseUser);
           if (firebaseUser) {
-            syncFromCloudSql(firebaseUser);
+            const switched = activeUidRef.current !== firebaseUser.uid;
+            const cachedForAccount = loadAccountConversations(firebaseUser.uid);
+            activeUidRef.current = firebaseUser.uid;
+            if (switched) {
+              setActiveConvId(null);
+              setActiveDataset(null);
+              setActiveCanvas(null);
+              setCanvasOpen(false);
+              setConversations(cachedForAccount);
+            }
+            setAccountSyncMode('checking');
+            syncFromCloudSql(firebaseUser, cachedForAccount);
           } else {
+            if (activeUidRef.current !== null) {
+              activeUidRef.current = null;
+              setActiveConvId(null);
+              setActiveDataset(null);
+              setActiveCanvas(null);
+              setCanvasOpen(false);
+              setConversations(loadGuestConversations());
+            }
             setSavedConnectors([]);
+            setAccountSyncMode('local');
           }
         });
       } catch {
@@ -380,9 +421,11 @@ export function IlhamWorkspace() {
     } catch {
       // Ignore signout errors
     }
+    activeUidRef.current = null;
     setUser(null);
+    setAccountSyncMode('local');
     setActiveConvId(null);
-    setConversations([]);
+    setConversations(loadGuestConversations());
     setActiveDataset(null);
     setActiveCanvas(null);
     setCanvasOpen(false);
@@ -1530,8 +1573,16 @@ export function IlhamWorkspace() {
               <GoogleSignInButton
                 user={user}
                 loading={authLoading}
+                syncMode={accountSyncMode}
+                isDark={isDark}
                 onSignIn={handleSignIn}
+                onSwitchAccount={handleSignIn}
                 onSignOut={handleSignOut}
+                onToggleTheme={toggleTheme}
+                onOpenConnectors={() => {
+                  setConnectorTab('fetch');
+                  setConnectorModalOpen(true);
+                }}
               />
             </div>
           </header>

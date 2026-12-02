@@ -1,5 +1,5 @@
 import { and, desc, eq } from 'drizzle-orm';
-import { db } from './index.ts';
+import { db, ensureDatabaseSchema } from './index.ts';
 import { connectors, conversations, datasets, messages, users } from './schema.ts';
 
 export async function getOrCreateUser(
@@ -9,6 +9,7 @@ export async function getOrCreateUser(
   photoUrl?: string | null
 ) {
   try {
+    await ensureDatabaseSchema();
     const result = await db
       .insert(users)
       .values({
