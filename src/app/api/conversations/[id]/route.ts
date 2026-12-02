@@ -11,18 +11,18 @@ export async function GET(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await authenticateRequest(req);
-  if (!auth) {
-    return NextResponse.json({ error: 'Silakan masuk terlebih dahulu.' }, { status: 401 });
-  }
-
-  const { id } = await context.params;
-  const conversationId = Number(id);
-  if (!Number.isInteger(conversationId) || conversationId <= 0) {
-    return NextResponse.json({ error: 'ID percakapan tidak valid.' }, { status: 400 });
-  }
-
   try {
+    const auth = await authenticateRequest(req);
+    if (!auth) {
+      return NextResponse.json({ error: 'Silakan masuk terlebih dahulu.' }, { status: 401 });
+    }
+
+    const { id } = await context.params;
+    const conversationId = Number(id);
+    if (!Number.isInteger(conversationId) || conversationId <= 0) {
+      return NextResponse.json({ error: 'ID percakapan tidak valid.' }, { status: 400 });
+    }
+
     const data = await getUserConversationMessages(auth.dbUser.id, conversationId);
     if (!data) {
       return NextResponse.json({ error: 'Percakapan tidak ditemukan.' }, { status: 404 });
@@ -40,18 +40,18 @@ export async function DELETE(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await authenticateRequest(req);
-  if (!auth) {
-    return NextResponse.json({ error: 'Silakan masuk terlebih dahulu.' }, { status: 401 });
-  }
-
-  const { id } = await context.params;
-  const conversationId = Number(id);
-  if (!Number.isInteger(conversationId) || conversationId <= 0) {
-    return NextResponse.json({ error: 'ID percakapan tidak valid.' }, { status: 400 });
-  }
-
   try {
+    const auth = await authenticateRequest(req);
+    if (!auth) {
+      return NextResponse.json({ error: 'Silakan masuk terlebih dahulu.' }, { status: 401 });
+    }
+
+    const { id } = await context.params;
+    const conversationId = Number(id);
+    if (!Number.isInteger(conversationId) || conversationId <= 0) {
+      return NextResponse.json({ error: 'ID percakapan tidak valid.' }, { status: 400 });
+    }
+
     const deleted = await deleteUserConversation(auth.dbUser.id, conversationId);
     if (!deleted) {
       return NextResponse.json({ error: 'Percakapan tidak ditemukan.' }, { status: 404 });

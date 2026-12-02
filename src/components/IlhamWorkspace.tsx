@@ -8,7 +8,6 @@ import {
   Check,
   ChevronDown,
   Code2,
-  Database,
   Download,
   FileText,
   FileUp,
@@ -1441,19 +1440,6 @@ export function IlhamWorkspace() {
 
         <button
           type="button"
-          onClick={() => {
-            setConnectorTab('fetch');
-            setConnectorModalOpen(true);
-            setMobileSidebarOpen(false);
-          }}
-          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-200/70 dark:text-[#c4c7c5] dark:hover:bg-[#282a2c] transition-colors"
-        >
-          <Database className="h-4 w-4 text-slate-500 dark:text-[#9aa0a6]" />
-          <span>Konektor Data & API</span>
-        </button>
-
-        <button
-          type="button"
           onClick={toggleTheme}
           className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-200/70 dark:text-[#c4c7c5] dark:hover:bg-[#282a2c] transition-colors"
         >
@@ -1513,7 +1499,11 @@ export function IlhamWorkspace() {
           }`}
         >
           {/* Borderless Pinned Header */}
-          <header className="sticky top-0 z-20 flex shrink-0 items-center justify-between gap-2 bg-white/95 px-3 py-2.5 backdrop-blur-sm sm:px-5 sm:py-3 dark:bg-[#131314]/95">
+          <header className="sticky top-0 z-30 flex shrink-0 items-center justify-between gap-2 px-3 py-2.5 sm:px-5 sm:py-3">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 -z-10 bg-white/95 backdrop-blur-sm dark:bg-[#131314]/95"
+            />
             <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
@@ -1579,10 +1569,6 @@ export function IlhamWorkspace() {
                 onSwitchAccount={handleSignIn}
                 onSignOut={handleSignOut}
                 onToggleTheme={toggleTheme}
-                onOpenConnectors={() => {
-                  setConnectorTab('fetch');
-                  setConnectorModalOpen(true);
-                }}
               />
             </div>
           </header>
@@ -2160,7 +2146,7 @@ export function IlhamWorkspace() {
 
       {/* Confirm Delete Conversation Dialog (Long-press Mobile & Desktop) */}
       {pendingDeleteConv && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1px]">
           <div
             role="dialog"
             aria-modal="true"

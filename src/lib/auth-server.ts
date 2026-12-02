@@ -11,17 +11,19 @@ export async function authenticateRequest(req: NextRequest) {
   const token = authHeader.slice('Bearer '.length).trim();
   if (!token) return null;
 
+  let decoded;
   try {
-    const decoded = await adminAuth.verifyIdToken(token);
-    const dbUser = await getOrCreateUser(
-      decoded.uid,
-      decoded.email ?? `${decoded.uid}@users.ilhamgpt.local`,
-      decoded.name ?? null,
-      decoded.picture ?? null
-    );
-    return { decoded, dbUser };
+    decoded = await adminAuth.verifyIdToken(token);
   } catch (error) {
     console.error('Failed to verify Firebase ID token:', error);
     return null;
   }
+
+  const dbUser = await getOrCreateUser(
+    decoded.uid,
+    decoded.email ?? `${decoded.uid}@users.ilhamgpt.local`,
+    decoded.name ?? null,
+    decoded.picture ?? null
+  );
+  return { decoded, dbUser };
 }

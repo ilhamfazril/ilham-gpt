@@ -1,5 +1,9 @@
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { Pool, type PoolConfig } from 'pg';
+import { Pool } from 'pg';
+import {
+  buildPoolConfigFromEnv,
+  isDatabaseConfiguredFromEnv,
+} from './env.ts';
 import * as schema from './schema.ts';
 
 declare global {
@@ -7,40 +11,12 @@ declare global {
   var _schemaReadyPromise: Promise<void> | undefined;
 }
 
-function getConnectionString(): string | undefined {
-  const url = process.env.DATABASE_URL?.trim() || process.env.POSTGRES_URL?.trim();
-  return url || undefined;
-}
-
 export function isDatabaseConfigured(): boolean {
-  return Boolean(getConnectionString() || process.env.SQL_HOST?.trim());
+  return isDatabaseConfiguredFromEnv(process.env);
 }
 
-function buildPoolConfig(): PoolConfig {
-  const databaseUrl = getConnectionString();
-
-  if (databaseUrl) {
-    const isLocal =
-      databaseUrl.includes('localhost') ||
-      databaseUrl.includes('127.0.0.1') ||
-      databaseUrl.includes('sslmode=disable');
-
-    return {
-      connectionString: databaseUrl,
-      ssl: isLocal ? false : { rejectUnauthorized: false },
-      max: 5,
-      connectionTimeoutMillis: 15000,
-    };
-  }
-
-  return {
-    host: process.env.SQL_HOST,
-    user: process.env.SQL_USER,
-    password: process.env.SQL_PASSWORD,
-    database: process.env.SQL_DB_NAME,
-    max: 10,
-    connectionTimeoutMillis: 15000,
-  };
+function buildPoolConfig() {
+  return buildPoolConfigFromEnv(process.env);
 }
 
 export const createPool = () => {

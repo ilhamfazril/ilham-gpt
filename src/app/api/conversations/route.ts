@@ -9,12 +9,12 @@ import { authenticateRequest } from '@/lib/auth-server';
 export const runtime = 'nodejs';
 
 export async function GET(req: NextRequest) {
-  const auth = await authenticateRequest(req);
-  if (!auth) {
-    return NextResponse.json({ error: 'Silakan masuk terlebih dahulu.' }, { status: 401 });
-  }
-
   try {
+    const auth = await authenticateRequest(req);
+    if (!auth) {
+      return NextResponse.json({ error: 'Silakan masuk terlebih dahulu.' }, { status: 401 });
+    }
+
     const rows = await listUserConversations(auth.dbUser.id);
     return NextResponse.json({ conversations: rows });
   } catch (error) {
@@ -26,12 +26,12 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await authenticateRequest(req);
-  if (!auth) {
-    return NextResponse.json({ error: 'Silakan masuk terlebih dahulu.' }, { status: 401 });
-  }
-
   try {
+    const auth = await authenticateRequest(req);
+    if (!auth) {
+      return NextResponse.json({ error: 'Silakan masuk terlebih dahulu.' }, { status: 401 });
+    }
+
     const body = (await req.json()) as {
       conversationId?: number;
       title?: string;
