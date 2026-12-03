@@ -61,6 +61,43 @@ export function promptWantsCanvas(
   );
 }
 
+export function shouldAutoWebSearch(promptText: string): boolean {
+  const trimmed = promptText.trim();
+  if (!trimmed) return false;
+
+  // Profile, person, creator, or entity lookup queries
+  if (
+    /\b(siapa|siapakah|profil|biodata|biografi|sosok|tokoh|pembuat|pencipta|pendiri|founder|ceo|pengembang|asal\s+[a-z]{3,})\b/i.test(
+      trimmed
+    )
+  ) {
+    return true;
+  }
+
+  // Real-time / time-sensitive news, prices, weather, sports, current year
+  if (
+    /\b(terbaru|terkini|hari ini|sekarang|saat ini|bulan ini|tahun ini|berita|kabar|update|harga|kurs|cuaca|skor|hasil pertandingan|jadwal|pemenang|rilis|versi terbaru|2025|2026|2027)\b/i.test(
+      trimmed
+    )
+  ) {
+    return true;
+  }
+
+  // Explicit web lookup requests or bare domains
+  if (
+    /\b(cari di google|carikan|telusuri|cek di web|cek internet|website resmi|situs resmi)\b/i.test(
+      trimmed
+    ) ||
+    /(?:^|[\s(])(?:www\.)?[a-z0-9-]+\.(?:my\.id|co\.id|or\.id|ac\.id|sch\.id|go\.id|web\.id|id|com|org|net|io|dev|app|ai)(?:[/\s),.?]|$)/i.test(
+      trimmed
+    )
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 export function detectPromptCapabilities(
   mode: ChatMode,
   promptText: string,
@@ -69,11 +106,14 @@ export function detectPromptCapabilities(
   useWebSearch: boolean;
   useUrlContext: boolean;
 } {
-  const hasUrls = /https?:\/\/[^\s<>]+/i.test(promptText);
+  const hasUrls =
+    /https?:\/\/[^\s<>]+/i.test(promptText) ||
+    /(?:^|[\s(])(?:www\.)?[a-z0-9-]+\.(?:my\.id|co\.id|or\.id|ac\.id|sch\.id|go\.id|web\.id|id|com|org|net|io|dev|app|ai)(?:[/\s),.?]|$)/i.test(
+      promptText
+    );
 
   return {
-    // Keep Search Grounding dedicated to Riset Web mode (or explicit request) so Chat mode stays ultra-fast
-    useWebSearch: Boolean(explicitWebSearch || mode === 'research'),
+    useWebSearch: Boolean(explicitWebSearch || mode === 'research' || shouldAutoWebSearch(promptText)),
     useUrlContext: hasUrls,
   };
 }
@@ -130,14 +170,14 @@ Prinsip Jawaban:
 1. Berikan jawaban yang akurat, mendalam, logis, terstruktur dengan Markdown rapi, dan langsung ke inti persoalan tanpa basa-basi kosong.
 2. Bahasa utama antarmuka adalah Bahasa Indonesia yang alami dan profesional, namun kamu WAJIB fasih menjawab dalam bahasa apa pun yang diminta atau digunakan pengguna—termasuk SELURUH bahasa daerah di Indonesia (Jawa Ngoko/Krama, Sunda, Minangkabau, Batak, Bali, Bugis, Makassar, Banjar, Betawi, Aceh, Madura, Sasak, Dayak, Papua, dll.) serta seluruh bahasa dunia.
 3. Kuasai penalaran umum, sains, matematika, bisnis, penulisan kreatif, pemrograman, serta analisis data tingkat lanjut setara model AI frontier global.
-4. Jangan pernah mengarang fakta, angka, atau URL sumber; nyatakan secara jujur jika informasi tidak tersedia.`;
+4. Jangan pernah mengarang fakta, angka, atau URL sumber; nyatakan secara jujur jika informasi tidak tersedia. Jika hasil pencarian web atau konten situs resmi disediakan pada konteks (termasuk situs portofolio pribadi seperti .my.id), prioritaskan fakta aktual dari sumber tersebut secara lengkap dan objektif.`;
 
   const modeDirectives: Record<ChatMode, string> = {
-    chat: 'Mode: Asisten Serbabisa & Diskusi Umum.',
+    chat: 'Mode: Asisten Serbabisa & Diskusi Umum (dengan kemampuan riset web otomatis untuk pertanyaan profil, berita, atau situs).',
     analyst:
       'Mode: Analis Data Senior. Fokus pada temuan kuantitatif, anomali, tren, korelasi, dan rekomendasi berbasis angka aktual dataset.',
     research:
-      'Mode: Riset Web Real-Time. Gunakan alat pencarian web untuk memverifikasi fakta terkini hingga tanggal saat ini secara objektif disertai rujukan yang jelas.',
+      'Mode: Riset Web Real-Time. Gunakan hasil penelusuran web yang tersedia untuk menjawab secara objektif, terkini, dan disertai rujukan sumber yang jelas.',
     coder:
       'Mode: Arsitek Perangkat Lunak & SQL/Python. Tulis kode bersih, aman, siap produksi, beserta catatan kompleksitas dan edge case.',
   };

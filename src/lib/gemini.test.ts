@@ -44,10 +44,16 @@ test('promptWantsCanvas stays false for casual chat to save prompt tokens', () =
   assert.equal(promptWantsCanvas('chat', true, 'Ringkas data ini'), true);
 });
 
-test('detectPromptCapabilities triggers web search in research mode and urlContext on URLs', () => {
+test('detectPromptCapabilities triggers auto web search for profiles, news, domains, and research mode while keeping casual chat fast', () => {
   const urlCap = detectPromptCapabilities('chat', 'Ringkas https://example.com/berita');
   assert.equal(urlCap.useUrlContext, true);
-  assert.equal(urlCap.useWebSearch, false);
+
+  const profileCap = detectPromptCapabilities('chat', 'Siapakah Ilham Fazril Asal Cimahi?');
+  assert.equal(profileCap.useWebSearch, true);
+
+  const domainCap = detectPromptCapabilities('chat', 'Cek website ilhamfazril.my.id');
+  assert.equal(domainCap.useWebSearch, true);
+  assert.equal(domainCap.useUrlContext, true);
 
   const researchCap = detectPromptCapabilities('research', 'Berapa kurs rupiah terbaru hari ini?');
   assert.equal(researchCap.useWebSearch, true);

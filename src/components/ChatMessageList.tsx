@@ -223,16 +223,8 @@ export function ChatMessageList({
 
               {msg.webSearchDegraded && !msg.error && (
                 <p className="rounded-lg border border-slate-200 bg-[#f8fafc] px-3 py-2 text-xs text-slate-600 dark:border-[#2e3033] dark:bg-[#1e1f20] dark:text-[#9aa0a6]">
-                  Catatan: Penelusuran web langsung sedang padat saat permintaan dikirim, sehingga
-                  jawaban disusun dari pengetahuan internal model. Klik{' '}
-                  <button
-                    type="button"
-                    onClick={() => onRegenerateMessage(msg.id)}
-                    className="font-medium text-[#1a73e8] hover:underline dark:text-[#8ab4f8]"
-                  >
-                    Buat Ulang
-                  </button>{' '}
-                  untuk mencoba pencarian web lagi.
+                  Catatan: Pencarian indeks web luar tidak menemukan sumber langsung untuk kueri ini,
+                  sehingga jawaban disusun dari informasi yang tersedia.
                 </p>
               )}
 

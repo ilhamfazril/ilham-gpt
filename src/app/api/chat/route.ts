@@ -10,6 +10,7 @@ import {
   selectModelChain,
 } from '@/lib/gemini';
 import type { ChatMode, ChatSource, ReasoningDepth } from '@/lib/types';
+import { runServerWebResearch, type WebSearchHit } from '@/lib/web-search';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -26,6 +27,8 @@ interface AttachmentPayload {
 }
 
 const rateLimitBuckets = new Map<string, number[]>();
+const blockedSearchToolUntilByKey = new Map<string, number>();
+const SEARCH_TOOL_COOLDOWN_MS = 10 * 60_000;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_REQUESTS = 30;
 let keyRotationCounter = 0;
@@ -118,37 +121,44 @@ export async function POST(req: NextRequest) {
       Boolean(body.webSearch)
     );
 
-    const contents = rawMessages.slice(-16).map((msg, idx, arr) => {
-      const isLastUser = idx === arr.length - 1 && msg.role === 'user';
-      const parts: Array<
-        { text: string } | { inlineData: { mimeType: string; data: string } }
-      > = [];
+    const buildContents = (extraContext = '') =>
+      rawMessages.slice(-16).map((msg, idx, arr) => {
+        const isLastUser = idx === arr.length - 1 && msg.role === 'user';
+        const parts: Array<
+          { text: string } | { inlineData: { mimeType: string; data: string } }
+        > = [];
 
-      const safeText =
-        !isLastUser && msg.content.length > 3200
-          ? `${msg.content.slice(0, 3200)}\n...[ringkas]`
-          : msg.content;
+        const safeText =
+          !isLastUser && msg.content.length > 3200
+            ? `${msg.content.slice(0, 3200)}\n...[ringkas]`
+            : msg.content;
 
-      if (isLastUser && datasetContext) {
-        parts.push({ text: `${datasetContext}\n\nPertanyaan pengguna:\n${safeText}` });
-      } else {
-        parts.push({ text: safeText });
-      }
+        if (isLastUser) {
+          const prefixes = [datasetContext, extraContext].filter(Boolean);
+          parts.push({
+            text:
+              prefixes.length > 0
+                ? `${prefixes.join('\n\n')}\n\nPertanyaan pengguna:\n${safeText}`
+                : safeText,
+          });
+        } else {
+          parts.push({ text: safeText });
+        }
 
-      if (isLastUser && body.attachment?.base64Data && body.attachment?.mimeType) {
-        parts.push({
-          inlineData: {
-            mimeType: body.attachment.mimeType,
-            data: body.attachment.base64Data,
-          },
-        });
-      }
+        if (isLastUser && body.attachment?.base64Data && body.attachment?.mimeType) {
+          parts.push({
+            inlineData: {
+              mimeType: body.attachment.mimeType,
+              data: body.attachment.base64Data,
+            },
+          });
+        }
 
-      return {
-        role: msg.role === 'assistant' ? 'model' : 'user',
-        parts,
-      };
-    });
+        return {
+          role: msg.role === 'assistant' ? 'model' : 'user',
+          parts,
+        };
+      });
 
     const systemInstruction = buildIlhamSystemInstruction(
       mode,
@@ -161,7 +171,6 @@ export async function POST(req: NextRequest) {
     if (useUrlContext) tools.push({ urlContext: {} });
 
     const [primaryModel, secondaryModel] = selectModelChain(mode, depth);
-    // Generous first-byte budget so healthy cold-starts never abort and trigger needless retries
     const firstByteTimeoutMs = depth === 'deep' || useWebSearch ? 35000 : 25000;
 
     const startKeyIdx = keyRotationCounter % apiKeys.length;
@@ -174,6 +183,7 @@ export async function POST(req: NextRequest) {
       apiKey: string;
       model: string;
       withTools: boolean;
+      extraContext?: string;
     }
 
     const openStream = async (spec: AttemptSpec, signal: AbortSignal) => {
@@ -181,7 +191,7 @@ export async function POST(req: NextRequest) {
       const thinkingLevel = resolveThinkingLevelForModel(spec.model, depth);
       return ai.models.generateContentStream({
         model: spec.model,
-        contents,
+        contents: buildContents(spec.extraContext),
         config: {
           abortSignal: signal,
           systemInstruction,
@@ -208,50 +218,100 @@ export async function POST(req: NextRequest) {
       }
     };
 
-    // Smart Anti-429-Flood Execution:
-    // 1) Send clean primary request (single upstream hit on normal operation).
-    // 2) If 429 hits and an alternate API key exists, switch key once. If single key hits 429, stop immediately with retryAfterMs (no self-inflicted RPM storm!).
-    // 3) If 503/404/timeout hits, switch once to secondaryModel.
     let active: {
       stream: Awaited<ReturnType<typeof openStream>>;
       stallTimer: ReturnType<typeof setTimeout>;
       spec: AttemptSpec;
     } | null = null;
     let lastError: unknown = null;
+    let fallbackSources: ChatSource[] = [];
+    let fallbackHits: WebSearchHit[] = [];
+    let ranServerWebFallback = false;
 
-    const primarySpec: AttemptSpec = {
-      apiKey: primaryKey,
-      model: primaryModel,
-      withTools: tools.length > 0,
-    };
+    const searchToolBlockedForKey =
+      tools.length > 0 && (blockedSearchToolUntilByKey.get(primaryKey) ?? 0) > Date.now();
 
-    try {
-      active = await runSingleAttempt(primarySpec, 'a0');
-    } catch (err) {
-      lastError = err;
-      const info = classifyGeminiError(err);
-
-      if (info.tag === '429' && secondaryKey && info.allowAlternateKeyFallback) {
-        try {
-          active = await runSingleAttempt(
-            { apiKey: secondaryKey, model: primaryModel, withTools: tools.length > 0 },
-            'a1'
-          );
-        } catch (err2) {
-          lastError = err2;
+    if (tools.length > 0 && !searchToolBlockedForKey) {
+      try {
+        active = await runSingleAttempt(
+          {
+            apiKey: primaryKey,
+            model: primaryModel,
+            withTools: true,
+          },
+          'a0'
+        );
+      } catch (err) {
+        lastError = err;
+        const info = classifyGeminiError(err);
+        if (info.tag === '429' || info.tag === 'auth') {
+          // Gemini Free Tier restricts native googleSearch grounding -> cache cooldown & fall back immediately
+          blockedSearchToolUntilByKey.set(primaryKey, Date.now() + SEARCH_TOOL_COOLDOWN_MS);
         }
-      } else if (info.allowSameKeyModelFallback) {
+      }
+    } else if (tools.length === 0) {
+      try {
+        active = await runSingleAttempt(
+          {
+            apiKey: primaryKey,
+            model: primaryModel,
+            withTools: false,
+          },
+          'a0'
+        );
+      } catch (err) {
+        lastError = err;
+        const info = classifyGeminiError(err);
+        if (info.tag === '429' && secondaryKey && info.allowAlternateKeyFallback) {
+          try {
+            active = await runSingleAttempt(
+              { apiKey: secondaryKey, model: primaryModel, withTools: false },
+              'a1'
+            );
+          } catch (err2) {
+            lastError = err2;
+          }
+        } else if (info.allowSameKeyModelFallback) {
+          try {
+            active = await runSingleAttempt(
+              {
+                apiKey: secondaryKey ?? primaryKey,
+                model: secondaryModel,
+                withTools: false,
+              },
+              'a1'
+            );
+          } catch (err2) {
+            lastError = err2;
+          }
+        }
+      }
+    }
+
+    // Free, resilient Server Web Research fallback whenever tools are needed & native Gemini search was blocked/unavailable
+    if (!active && tools.length > 0) {
+      ranServerWebFallback = true;
+      const webStart = Date.now();
+      const research = await runServerWebResearch(lastUserPrompt);
+      timings.push(`web;dur=${Date.now() - webStart};desc="hits=${research.hits.length}"`);
+      fallbackHits = research.hits;
+      fallbackSources = research.sources;
+
+      const extraContext =
+        research.contextText ||
+        '[CATATAN PENCARIAN WEB]\nPenelusuran web langsung tidak menemukan hasil publik tambahan untuk kueri ini. Jawab secara jujur dan akurat berdasarkan informasi yang terverifikasi tanpa mengarang data profil atau tautan.';
+
+      const plainModels = [
+        { apiKey: primaryKey, model: primaryModel, withTools: false, extraContext },
+        { apiKey: secondaryKey ?? primaryKey, model: secondaryModel, withTools: false, extraContext },
+      ];
+
+      for (let i = 0; i < plainModels.length; i++) {
         try {
-          active = await runSingleAttempt(
-            {
-              apiKey: secondaryKey ?? primaryKey,
-              model: secondaryModel,
-              withTools: tools.length > 0,
-            },
-            'a1'
-          );
-        } catch (err2) {
-          lastError = err2;
+          active = await runSingleAttempt(plainModels[i], `wf${i}`);
+          break;
+        } catch (err) {
+          lastError = err;
         }
       }
     }
@@ -279,6 +339,9 @@ export async function POST(req: NextRequest) {
       async start(controller) {
         let fullText = '';
         const sourceMap = new Map<string, ChatSource>();
+        for (const src of fallbackSources) {
+          sourceMap.set(src.uri, src);
+        }
         let timerCleared = false;
 
         try {
@@ -309,7 +372,9 @@ export async function POST(req: NextRequest) {
           }
 
           const parsed = parseCanvasFromMarkdown(fullText);
-          const webSearchDegraded = Boolean(useWebSearch && !winningSpec.withTools);
+          const webSearchDegraded = Boolean(
+            useWebSearch && !winningSpec.withTools && ranServerWebFallback && fallbackHits.length === 0
+          );
 
           controller.enqueue(
             encoder.encode(
