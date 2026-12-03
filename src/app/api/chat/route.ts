@@ -6,6 +6,7 @@ import {
   detectPromptCapabilities,
   getGeminiClient,
   parseGeminiApiKeys,
+  resolveEffectiveWebQuery,
   resolveThinkingLevelForModel,
   selectModelChain,
 } from '@/lib/gemini';
@@ -114,10 +115,11 @@ export async function POST(req: NextRequest) {
 
     const lastUserPrompt =
       [...rawMessages].reverse().find((m) => m.role === 'user')?.content ?? '';
+    const effectiveWebQuery = resolveEffectiveWebQuery(rawMessages) || lastUserPrompt;
 
     const { useWebSearch, useUrlContext } = detectPromptCapabilities(
       mode,
-      lastUserPrompt,
+      effectiveWebQuery,
       Boolean(body.webSearch)
     );
 
@@ -163,7 +165,7 @@ export async function POST(req: NextRequest) {
     const systemInstruction = buildIlhamSystemInstruction(
       mode,
       Boolean(datasetContext),
-      lastUserPrompt
+      effectiveWebQuery
     );
 
     const tools: Array<Record<string, Record<string, never>>> = [];
@@ -292,14 +294,14 @@ export async function POST(req: NextRequest) {
     if (!active && tools.length > 0) {
       ranServerWebFallback = true;
       const webStart = Date.now();
-      const research = await runServerWebResearch(lastUserPrompt);
+      const research = await runServerWebResearch(effectiveWebQuery);
       timings.push(`web;dur=${Date.now() - webStart};desc="hits=${research.hits.length}"`);
       fallbackHits = research.hits;
       fallbackSources = research.sources;
 
       const extraContext =
         research.contextText ||
-        '[CATATAN PENCARIAN WEB]\nPenelusuran web langsung tidak menemukan hasil publik tambahan untuk kueri ini. Jawab secara jujur dan akurat berdasarkan informasi yang terverifikasi tanpa mengarang data profil atau tautan.';
+        '[CATATAN PENCARIAN WEB]\nPenelusuran web langsung tidak menemukan hasil publik yang terverifikasi untuk kueri ini. DILARANG KERAS mengarang, menebak, atau mengisi data profil, riwayat pendidikan, pekerjaan, atau tautan dari asumsi. Nyatakan secara jujur dan minta maaf bahwa informasi tersebut tidak tercantum / tidak ditemukan pada sumber web.';
 
       const plainModels = [
         { apiKey: primaryKey, model: primaryModel, withTools: false, extraContext },

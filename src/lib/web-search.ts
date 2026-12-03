@@ -16,8 +16,18 @@ export interface ServerWebResearchResult {
   providersUsed: string[];
 }
 
-const pageCache = new Map<string, { expiresAt: number; hit: WebSearchHit }>();
+interface CachedPageEntry {
+  expiresAt: number;
+  title: string;
+  uri: string;
+  description: string;
+  fullText: string;
+}
+
+const pageCache = new Map<string, CachedPageEntry>();
 const PAGE_CACHE_TTL_MS = 10 * 60_000;
+const MAX_STORED_PAGE_CHARS = 48_000;
+const MAX_CONTEXT_PAGE_CHARS = 14_000;
 
 const COMMON_BARE_DOMAIN_REGEX =
   /(?:^|[\s(])((?:www\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.(?:my\.id|co\.id|or\.id|ac\.id|sch\.id|go\.id|web\.id|biz\.id|id|com|org|net|io|dev|app|ai|xyz|info)(?:\/[^\s),.?]*)?)/gi;
@@ -84,7 +94,159 @@ export function isIlhamFazrilQuery(text: string): boolean {
   );
 }
 
-export function stripHtmlToText(html: string): {
+function collectJsonLdFacts(node: unknown, out: string[], depth = 0): void {
+  if (!node || depth > 5 || out.length >= 25) return;
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      collectJsonLdFacts(item, out, depth + 1);
+    }
+    return;
+  }
+  if (typeof node !== 'object') return;
+  const obj = node as Record<string, unknown>;
+
+  const pushLabel = (label: string, val: unknown) => {
+    if (typeof val === 'string' && val.trim()) {
+      out.push(`${label}: ${val.trim()}`);
+    } else if (Array.isArray(val)) {
+      const strs = val
+        .map((v) => {
+          if (typeof v === 'string') return v.trim();
+          if (v && typeof v === 'object' && typeof (v as Record<string, unknown>).name === 'string') {
+            return String((v as Record<string, unknown>).name).trim();
+          }
+          return '';
+        })
+        .filter(Boolean);
+      if (strs.length > 0) out.push(`${label}: ${strs.join(', ')}`);
+    } else if (val && typeof val === 'object') {
+      const nested = val as Record<string, unknown>;
+      const parts = [nested.name, nested.addressLocality, nested.addressRegion, nested.addressCountry]
+        .filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
+      if (parts.length > 0) out.push(`${label}: ${parts.join(', ')}`);
+    }
+  };
+
+  pushLabel('Nama', obj.name);
+  pushLabel('Profesi/Jabatan', obj.jobTitle);
+  pushLabel('Alumni/Pendidikan', obj.alumniOf);
+  pushLabel('Instansi/Perusahaan', obj.worksFor);
+  pushLabel('Keahlian', obj.knowsAbout);
+  pushLabel('Lokasi', obj.address);
+  pushLabel('Deskripsi', obj.description);
+
+  if (obj['@graph']) {
+    collectJsonLdFacts(obj['@graph'], out, depth + 1);
+  }
+  if (obj.mainEntity) {
+    collectJsonLdFacts(obj.mainEntity, out, depth + 1);
+  }
+}
+
+function extractStructuredMetaAndJsonLd(html: string): string {
+  const facts: string[] = [];
+  const keywordsMatch =
+    html.match(/<meta[^>]+name=["']keywords["'][^>]+content=["']([\s\S]*?)["'][^>]*>/i) ||
+    html.match(/<meta[^>]+content=["']([\s\S]*?)["'][^>]+name=["']keywords["'][^>]*>/i);
+  if (keywordsMatch?.[1]) {
+    const kw = decodeHtmlEntities(keywordsMatch[1].replace(/\s+/g, ' ').trim());
+    if (kw) facts.push(`Kata Kunci Halaman: ${kw}`);
+  }
+
+  const ldRegex = /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  for (const match of html.matchAll(ldRegex)) {
+    const rawJson = match[1]?.trim();
+    if (!rawJson) continue;
+    try {
+      const parsed = JSON.parse(rawJson);
+      collectJsonLdFacts(parsed, facts);
+    } catch {
+      // Ignore malformed JSON-LD blocks
+    }
+  }
+
+  const unique = Array.from(new Set(facts));
+  return unique.length > 0 ? `[Data Terstruktur Situs]\n${unique.join(' | ')}\n\n` : '';
+}
+
+export function selectFocusedPageContent(
+  fullText: string,
+  focusQuery = '',
+  maxChars = MAX_CONTEXT_PAGE_CHARS
+): string {
+  if (fullText.length <= maxChars) {
+    return fullText;
+  }
+
+  const introBudget = Math.min(4500, Math.floor(maxChars * 0.4));
+  const intro = fullText.slice(0, introBudget);
+  const tail = fullText.slice(introBudget);
+
+  const lowerFocus = focusQuery.toLowerCase();
+  const focusKeywords = [...extractSignificantTerms(focusQuery)];
+
+  if (/\b(pendidikan|sekolah|kuliah|smk|sma|smp|sd|lulus|jurusan|prodi|alumni|akademik|riwayat)\b/i.test(lowerFocus)) {
+    focusKeywords.push('pendidikan', 'education', 'sekolah', 'smk', 'sma', 'smp', 'sdn', 'universitas', 'jurusan', 'alumni', 'pkl');
+  }
+  if (/\b(kerja|pengalaman|karir|karier|profesi|magang|pkl|perusahaan|proyek|project)\b/i.test(lowerFocus)) {
+    focusKeywords.push('pengalaman', 'experience', 'pkl', 'magang', 'praktik', 'proyek', 'project', 'karir');
+  }
+  if (/\b(kontak|hubungi|whatsapp|wa|instagram|ig|email|telepon)\b/i.test(lowerFocus)) {
+    focusKeywords.push('hubungi', 'kontak', 'contact', 'whatsapp', 'instagram', 'email');
+  }
+
+  const uniqueKeywords = Array.from(new Set(focusKeywords)).filter((k) => k.length >= 2);
+  const windows: Array<{ start: number; end: number }> = [];
+  const lowerTail = tail.toLowerCase();
+
+  for (const kw of uniqueKeywords) {
+    let searchFrom = 0;
+    let hitsForKw = 0;
+    while (hitsForKw < 2) {
+      const idx = lowerTail.indexOf(kw, searchFrom);
+      if (idx === -1) break;
+      windows.push({
+        start: Math.max(0, idx - 250),
+        end: Math.min(tail.length, idx + 2400),
+      });
+      searchFrom = idx + kw.length + 400;
+      hitsForKw++;
+    }
+  }
+
+  if (windows.length === 0) {
+    return fullText.slice(0, maxChars);
+  }
+
+  // Merge overlapping windows cleanly
+  windows.sort((a, b) => a.start - b.start);
+  const merged: Array<{ start: number; end: number }> = [];
+  for (const w of windows) {
+    const prev = merged[merged.length - 1];
+    if (prev && w.start <= prev.end + 120) {
+      prev.end = Math.max(prev.end, w.end);
+    } else {
+      merged.push({ ...w });
+    }
+  }
+
+  let result = intro;
+  for (const w of merged) {
+    const remaining = maxChars - result.length - 8;
+    if (remaining <= 150) break;
+    const chunk = tail.slice(w.start, Math.min(w.end, w.start + remaining));
+    if (chunk.trim()) {
+      result += `\n...\n${chunk.trim()}`;
+    }
+  }
+
+  return result.slice(0, maxChars);
+}
+
+export function stripHtmlToText(
+  html: string,
+  maxChars = MAX_CONTEXT_PAGE_CHARS
+): {
   title: string;
   description: string;
   text: string;
@@ -100,6 +262,8 @@ export function stripHtmlToText(html: string): {
     ? decodeHtmlEntities(descMatch[1].replace(/\s+/g, ' ').trim())
     : '';
 
+  const structuredHeader = extractStructuredMetaAndJsonLd(html);
+
   const bodyOnly = html
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
@@ -109,10 +273,12 @@ export function stripHtmlToText(html: string): {
     .replace(/\s+/g, ' ')
     .trim();
 
+  const fullText = `${structuredHeader}${decodeHtmlEntities(bodyOnly)}`.trim();
+
   return {
     title,
     description,
-    text: decodeHtmlEntities(bodyOnly).slice(0, 2600),
+    text: fullText.slice(0, maxChars),
   };
 }
 
@@ -152,13 +318,23 @@ export function parseGoogleNewsRss(xml: string, limit = 5): WebSearchHit[] {
   return hits;
 }
 
-export async function fetchSafeWebPage(rawUrl: string): Promise<WebSearchHit | null> {
+export async function fetchSafeWebPage(
+  rawUrl: string,
+  focusQuery = ''
+): Promise<WebSearchHit | null> {
   const initial = validateExternalUrl(rawUrl);
   if (!initial.valid || !initial.normalizedUrl) return null;
 
   const cached = pageCache.get(initial.normalizedUrl);
   if (cached && Date.now() < cached.expiresAt) {
-    return cached.hit;
+    const focused = selectFocusedPageContent(cached.fullText, focusQuery, MAX_CONTEXT_PAGE_CHARS);
+    return {
+      title: cached.title,
+      uri: cached.uri,
+      snippet: cached.description || focused.slice(0, 320),
+      content: focused,
+      provider: 'direct-url',
+    };
   }
 
   let currentUrl = initial.normalizedUrl;
@@ -200,34 +376,37 @@ export async function fetchSafeWebPage(rawUrl: string): Promise<WebSearchHit | n
     const contentType = (finalRes.headers.get('content-type') || '').toLowerCase();
 
     let title = new URL(currentUrl).hostname;
-    let snippet = '';
-    let content = '';
+    let description = '';
+    let fullText = '';
 
     if (contentType.includes('text/html') || trimmed.includes('<html')) {
-      const parsed = stripHtmlToText(trimmed);
+      const parsed = stripHtmlToText(trimmed, MAX_STORED_PAGE_CHARS);
       if (parsed.title) title = parsed.title;
-      snippet = parsed.description || parsed.text.slice(0, 320);
-      content = parsed.text;
+      description = parsed.description;
+      fullText = parsed.text;
     } else {
-      snippet = trimmed.slice(0, 320);
-      content = trimmed.slice(0, 2600);
+      fullText = trimmed.slice(0, MAX_STORED_PAGE_CHARS);
+      description = fullText.slice(0, 320);
     }
 
-    if (!content && !snippet) return null;
-
-    const hit: WebSearchHit = {
-      title,
-      uri: currentUrl,
-      snippet,
-      content,
-      provider: 'direct-url',
-    };
+    if (!fullText && !description) return null;
 
     pageCache.set(initial.normalizedUrl, {
       expiresAt: Date.now() + PAGE_CACHE_TTL_MS,
-      hit,
+      title,
+      uri: currentUrl,
+      description,
+      fullText,
     });
-    return hit;
+
+    const focusedContent = selectFocusedPageContent(fullText, focusQuery, MAX_CONTEXT_PAGE_CHARS);
+    return {
+      title,
+      uri: currentUrl,
+      snippet: description || focusedContent.slice(0, 320),
+      content: focusedContent,
+      provider: 'direct-url',
+    };
   } catch {
     return null;
   } finally {
@@ -491,16 +670,22 @@ export function formatWebResearchContext(hits: WebSearchHit[]): string {
 
   const blocks = hits.map((hit, idx) => {
     const body = hit.content || hit.snippet;
-    return `[${idx + 1}] ${hit.title}\nURL: ${hit.uri}\nRingkasan/Konten: ${body}`;
+    return `[${idx + 1}] ${hit.title}\nURL: ${hit.uri}\nKonten Sumber Lengkap:\n${body}`;
   });
 
-  return `[HASIL PENELUSURAN WEB REAL-TIME]\nGunakan informasi faktual dari hasil penelusuran di bawah ini secara objektif. Sebutkan sumber yang relevan dan jangan mengarang detail di luar fakta.\n\n${blocks.join(
-    '\n\n'
-  )}`;
+  return `[HASIL PENELUSURAN WEB REAL-TIME]
+ATURAN KETAT AKURASI (WAJIB DIPATUHI):
+1. Baca seluruh isi "Konten Sumber Lengkap" di bawah ini dari awal sampai akhir dengan teliti.
+2. Gunakan HANYA fakta yang tertulis secara eksplisit di dalam sumber di bawah ini (abaikan klaim lama di riwayat obrolan jika bertentangan dengan fakta sumber terbaru).
+3. DILARANG KERAS mengarang, menebak, atau mengisi detail yang tidak tertulis (seperti nama sekolah, universitas, jurusan, tahun, pekerjaan, organisasi, atau biodata) dari ingatan umum.
+4. Anda HANYA diperbolehkan meminta maaf / menyatakan belum mengetahui jika detail spesifik yang ditanyakan pengguna memang benar-benar TIDAK tercantum pada sumber di bawah ini, lalu sebutkan hanya fakta yang benar-benar ada.
+5. Cantumkan rujukan sumber secara jelas.
+
+${blocks.join('\n\n---\n\n')}`;
 }
 
 export interface WebResearchDeps {
-  fetchPage?: (url: string) => Promise<WebSearchHit | null>;
+  fetchPage?: (url: string, focusQuery?: string) => Promise<WebSearchHit | null>;
   searchWiki?: (query: string, lang: 'id' | 'en') => Promise<WebSearchHit[]>;
   searchNews?: (query: string) => Promise<WebSearchHit[]>;
   searchTavily?: (query: string) => Promise<WebSearchHit[]>;
@@ -514,7 +699,9 @@ export async function runServerWebResearch(
   query: string,
   deps?: WebResearchDeps
 ): Promise<ServerWebResearchResult> {
-  const fetchPageFn = deps?.fetchPage ?? fetchSafeWebPage;
+  const fetchPageFn = deps
+    ? deps.fetchPage ?? (async () => null)
+    : fetchSafeWebPage;
   const searchWikiFn = deps?.searchWiki ?? searchWikipediaLang;
   const searchNewsFn = deps?.searchNews ?? searchGoogleNews;
   const searchTavilyFn = deps?.searchTavily ?? searchWithTavily;
@@ -543,7 +730,9 @@ export async function runServerWebResearch(
 
   // Stage 1: Direct URLs / Domains (0 API credits, cached 10m)
   if (candidateUrls.length > 0) {
-    const directHits = await Promise.all(candidateUrls.slice(0, 3).map((u) => fetchPageFn(u)));
+    const directHits = await Promise.all(
+      candidateUrls.slice(0, 3).map((u) => fetchPageFn(u, query))
+    );
     addHits(directHits.filter((h): h is WebSearchHit => Boolean(h)));
 
     // If user asked about Ilham Fazril or a specific URL and direct fetch succeeded, save Tavily/Serper credits
@@ -603,6 +792,32 @@ export async function runServerWebResearch(
               hits: serperHits,
             });
           }
+        }
+      }
+    }
+  }
+
+  // Stage 2.5: Zero-cost full-page enrichment on top search URLs so portfolio/bio details lower on a page aren't missed
+  if (!looksLikeNewsOrCurrent && hitMap.size > 0) {
+    const candidatesToEnrich = Array.from(hitMap.entries())
+      .filter(([, hit]) => hit.provider !== 'direct-url' && (hit.content?.length ?? 0) < 2500)
+      .slice(0, 2);
+
+    if (candidatesToEnrich.length > 0) {
+      const enrichedList = await Promise.all(
+        candidatesToEnrich.map(async ([key, existing]) => {
+          const fullHit = await fetchPageFn(existing.uri, query);
+          return { key, fullHit };
+        })
+      );
+      for (const { key, fullHit } of enrichedList) {
+        if (fullHit?.content && fullHit.content.length > (hitMap.get(key)?.content?.length ?? 0)) {
+          const prev = hitMap.get(key)!;
+          hitMap.set(key, {
+            ...prev,
+            title: prev.title || fullHit.title,
+            content: fullHit.content,
+          });
         }
       }
     }

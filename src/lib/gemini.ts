@@ -65,9 +65,9 @@ export function shouldAutoWebSearch(promptText: string): boolean {
   const trimmed = promptText.trim();
   if (!trimmed) return false;
 
-  // Profile, person, creator, or entity lookup queries
+  // Profile, person, creator, education, career, or entity lookup queries
   if (
-    /\b(siapa|siapakah|profil|biodata|biografi|sosok|tokoh|pembuat|pencipta|pendiri|founder|ceo|pengembang|asal\s+[a-z]{3,})\b/i.test(
+    /\b(siapa|siapakah|profil|biodata|biografi|sosok|tokoh|pembuat|pencipta|pendiri|founder|ceo|pengembang|asal\s+[a-z]{3,}|riwayat\s+pendidikan|pendidikan|sekolah|smk|sma|smp|sdn|kuliah|universitas|kampus|alumni|lulusan|jurusan|prodi|pengalaman\s+kerja|karir|karier|pekerjaan|profesi|jabatan|portofolio|portfolio)\b/i.test(
       trimmed
     )
   ) {
@@ -96,6 +96,44 @@ export function shouldAutoWebSearch(promptText: string): boolean {
   }
 
   return false;
+}
+
+export function resolveEffectiveWebQuery(
+  messages: Array<{ role: string; content: string }>
+): string {
+  const userMessages = messages.filter(
+    (m) => m.role === 'user' && typeof m.content === 'string' && m.content.trim().length > 0
+  );
+  if (userMessages.length === 0) return '';
+
+  const latest = userMessages[userMessages.length - 1].content.trim();
+  const hasUrlOrDomain =
+    /https?:\/\/[^\s<>]+/i.test(latest) ||
+    /(?:^|[\s(])(?:www\.)?[a-z0-9-]+\.(?:my\.id|co\.id|or\.id|ac\.id|sch\.id|go\.id|web\.id|id|com|org|net|io|dev|app|ai)(?:[/\s),.?]|$)/i.test(
+      latest
+    );
+  const hasExplicitMultiWordName = /\b[A-Z][a-z]{2,}\s+[A-Z][a-z]{2,}\b/.test(latest);
+  const looksReferentialFollowUp =
+    /\b(dia|beliau|tersebut|nya|portofolionya|pendidikannya|sekolahnya|kuliahnya|pekerjaannya|karirnya|pengalamannya|kontaknya)\b/i.test(
+      latest
+    ) ||
+    /^(bagaimana|apa|dimana|di mana|kapan|lulusan|cek)\b/i.test(latest);
+
+  if (!hasUrlOrDomain && !hasExplicitMultiWordName && looksReferentialFollowUp && userMessages.length >= 2) {
+    for (let i = userMessages.length - 2; i >= Math.max(0, userMessages.length - 4); i--) {
+      const prev = userMessages[i].content.trim();
+      if (
+        prev.length <= 240 &&
+        (/\b[A-Z][a-z]{2,}\s+[A-Z][a-z]{2,}\b/.test(prev) ||
+          /ilham\s*fazril|ilhamfazril|ilhamgpt/i.test(prev) ||
+          /https?:\/\/|\.[a-z]{2,}/i.test(prev))
+      ) {
+        return `${prev} — ${latest}`;
+      }
+    }
+  }
+
+  return latest;
 }
 
 export function detectPromptCapabilities(
@@ -170,7 +208,7 @@ Prinsip Jawaban:
 1. Berikan jawaban yang akurat, mendalam, logis, terstruktur dengan Markdown rapi, dan langsung ke inti persoalan tanpa basa-basi kosong.
 2. Bahasa utama antarmuka adalah Bahasa Indonesia yang alami dan profesional, namun kamu WAJIB fasih menjawab dalam bahasa apa pun yang diminta atau digunakan pengguna—termasuk SELURUH bahasa daerah di Indonesia (Jawa Ngoko/Krama, Sunda, Minangkabau, Batak, Bali, Bugis, Makassar, Banjar, Betawi, Aceh, Madura, Sasak, Dayak, Papua, dll.) serta seluruh bahasa dunia.
 3. Kuasai penalaran umum, sains, matematika, bisnis, penulisan kreatif, pemrograman, serta analisis data tingkat lanjut setara model AI frontier global.
-4. Jangan pernah mengarang fakta, angka, atau URL sumber; nyatakan secara jujur jika informasi tidak tersedia. Jika hasil pencarian web atau konten situs resmi disediakan pada konteks (termasuk situs portofolio pribadi seperti .my.id), prioritaskan fakta aktual dari sumber tersebut secara lengkap dan objektif.`;
+4. ANTI-HALUSINASI KETAT: Jangan pernah mengarang, menebak, atau mengisi kekosongan fakta tentang seseorang (seperti nama sekolah, universitas, jurusan, tahun lulus, pengalaman kerja, biodata, angka, atau URL sumber) dari ingatan umum bila tidak tertulis secara eksplisit di sumber konteks. Jika hasil penelusuran web atau konten situs resmi/portofolio (seperti .my.id) disediakan pada konteks, baca seluruh bagian konten hingga akhir dan utamakan fakta aktual dari sumber tersebut secara lengkap serta akurat. Kamu HANYA diperbolehkan meminta maaf / menyatakan belum mengetahui jika informasi yang ditanyakan memang benar-benar tidak tercantum di dalam sumber tersebut.`;
 
   const modeDirectives: Record<ChatMode, string> = {
     chat: 'Mode: Asisten Serbabisa & Diskusi Umum (dengan kemampuan riset web otomatis untuk pertanyaan profil, berita, atau situs).',

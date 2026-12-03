@@ -7,6 +7,7 @@ import {
   isIlhamFazrilQuery,
   parseGoogleNewsRss,
   runServerWebResearch,
+  selectFocusedPageContent,
   stripHtmlToText,
 } from './web-search';
 
@@ -153,4 +154,77 @@ test('runServerWebResearch calls Tavily first when free sources miss, without wa
   assert.equal(serperCalls, 0);
   assert.equal(res.hits.length, 1);
   assert.deepEqual(res.providersUsed, ['tavily']);
+});
+
+test('stripHtmlToText preserves Schema.org JSON-LD alumniOf and portfolio text beyond 2600 chars', () => {
+  const filler = 'Keahlian pemrograman web modern dan arsitektur kode terstruktur. '.repeat(65); // ~4000 chars
+  const html = `
+    <html>
+      <head>
+        <title>Portofolio Resmi</title>
+        <meta name="keywords" content="Ilham Fazril, SMK Pusdikhubad Cimahi, RPL" />
+        <script type="application/ld+json">
+          {"@type":"Person","name":"Ilham Fazril","alumniOf":{"@type":"EducationalOrganization","name":"SMK Pusdikhubad Cimahi"}}
+        </script>
+        <script>console.log("ignore secret js");</script>
+      </head>
+      <body>
+        <main>${filler}</main>
+        <section id="pendidikan">
+          <h2>Riwayat Pendidikan</h2>
+          <p>05 SMK Pusdikhubad Cimahi - Rekayasa Perangkat Lunak (RPL)</p>
+        </section>
+      </body>
+    </html>
+  `;
+  const parsed = stripHtmlToText(html);
+  assert.equal(parsed.text.includes('ignore secret js'), false);
+  assert.equal(parsed.text.includes('Alumni/Pendidikan: SMK Pusdikhubad Cimahi'), true);
+  assert.equal(parsed.text.includes('Riwayat Pendidikan 05 SMK Pusdikhubad Cimahi'), true);
+});
+
+test('selectFocusedPageContent extracts distant education section on very long pages (>14k chars)', () => {
+  const intro = 'Profil Pembuka Developer. '.repeat(250);
+  const middle = 'Proyek lain tanpa kata kunci pendidikan. '.repeat(400);
+  const longText = `${intro}\n${middle}\nRiwayat Pendidikan: Universitas Pendidikan Indonesia (UPI) Bandung Jurusan Ilmu Komputer.`;
+  const focused = selectFocusedPageContent(longText, 'Bagaimana riwayat pendidikan dia?', 8000);
+  assert.equal(focused.includes('Universitas Pendidikan Indonesia (UPI)'), true);
+});
+
+test('runServerWebResearch enriches short Tavily hits using zero-cost full-page fetch', async () => {
+  let tavilyCalls = 0;
+  let fetchedUrls: string[] = [];
+
+  const res = await runServerWebResearch('Riwayat pendidikan Budi Santoso', {
+    searchWiki: async () => [],
+    searchNews: async () => [],
+    searchTavily: async () => {
+      tavilyCalls++;
+      return [
+        {
+          title: 'Budi Santoso — Portfolio',
+          uri: 'https://budisantoso.dev/',
+          snippet: 'Software Engineer asal Bandung.',
+          content: 'Software Engineer asal Bandung.',
+          provider: 'tavily',
+        },
+      ];
+    },
+    fetchPage: async (url) => {
+      fetchedUrls.push(url);
+      return {
+        title: 'Budi Santoso — Portfolio',
+        uri: url,
+        snippet: 'Software Engineer asal Bandung.',
+        content: 'Software Engineer asal Bandung. Riwayat Pendidikan: S1 Teknik Informatika ITB.',
+        provider: 'direct-url',
+      };
+    },
+    searchSerper: async () => [],
+  });
+
+  assert.equal(tavilyCalls, 1);
+  assert.deepEqual(fetchedUrls, ['https://budisantoso.dev/']);
+  assert.equal(res.hits[0].content?.includes('S1 Teknik Informatika ITB'), true);
+  assert.equal(res.contextText.includes('DILARANG KERAS'), true);
 });

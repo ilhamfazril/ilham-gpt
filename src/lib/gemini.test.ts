@@ -7,6 +7,7 @@ import {
   detectPromptCapabilities,
   parseGeminiApiKeys,
   promptWantsCanvas,
+  resolveEffectiveWebQuery,
   resolveThinkingLevelForModel,
   selectModelChain,
 } from './gemini';
@@ -51,6 +52,12 @@ test('detectPromptCapabilities triggers auto web search for profiles, news, doma
   const profileCap = detectPromptCapabilities('chat', 'Siapakah Ilham Fazril Asal Cimahi?');
   assert.equal(profileCap.useWebSearch, true);
 
+  const eduCap = detectPromptCapabilities(
+    'chat',
+    'Oke lupakan saja. Sekarang saya mau informasi riwayat pendidikan Ilham Fazril'
+  );
+  assert.equal(eduCap.useWebSearch, true);
+
   const domainCap = detectPromptCapabilities('chat', 'Cek website ilhamfazril.my.id');
   assert.equal(domainCap.useWebSearch, true);
   assert.equal(domainCap.useUrlContext, true);
@@ -61,6 +68,23 @@ test('detectPromptCapabilities triggers auto web search for profiles, news, doma
   const plainCap = detectPromptCapabilities('chat', 'Jelaskan hukum Newton');
   assert.equal(plainCap.useWebSearch, false);
   assert.equal(plainCap.useUrlContext, false);
+});
+
+test('resolveEffectiveWebQuery inherits prior person subject on referential follow-ups without leaking into new names', () => {
+  const followUp = resolveEffectiveWebQuery([
+    { role: 'user', content: 'Siapakah Ilham Fazril?' },
+    { role: 'assistant', content: 'Ilham Fazril adalah Web Developer...' },
+    { role: 'user', content: 'Bagaimana riwayat pendidikannya?' },
+  ]);
+  assert.equal(followUp.includes('Ilham Fazril'), true);
+  assert.equal(followUp.includes('riwayat pendidikannya'), true);
+
+  const switchedSubject = resolveEffectiveWebQuery([
+    { role: 'user', content: 'Siapakah Ilham Fazril?' },
+    { role: 'assistant', content: 'Ilham Fazril adalah...' },
+    { role: 'user', content: 'Sekarang jelaskan riwayat pendidikan Budi Santoso' },
+  ]);
+  assert.equal(switchedSubject, 'Sekarang jelaskan riwayat pendidikan Budi Santoso');
 });
 
 test('buildIlhamSystemInstruction injects current date context and omits heavy canvas schema on casual chat', () => {
