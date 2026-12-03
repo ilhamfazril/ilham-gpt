@@ -110,7 +110,6 @@ const MODE_LABELS: Record<ChatMode, string> = {
 export function IlhamWorkspace() {
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -348,11 +347,7 @@ export function IlhamWorkspace() {
     };
   }, [syncFromCloudSql]);
 
-  const [authSuggestNewTab, setAuthSuggestNewTab] = useState(false);
-
   const handleSignIn = async () => {
-    setAuthError(null);
-    setAuthSuggestNewTab(false);
     setAuthLoading(true);
     try {
       const [{ signInWithPopup }, { getFirebaseClient }] = await Promise.all([
@@ -361,38 +356,11 @@ export function IlhamWorkspace() {
       ]);
       const client = getFirebaseClient();
       if (!client) {
-        setAuthError(
-          'Browser memblokir akses penyimpanan di frame pratinjau. Buka di tab baru untuk masuk dengan Google.'
-        );
-        setAuthSuggestNewTab(true);
         return;
       }
       await signInWithPopup(client.auth, client.googleAuthProvider);
-    } catch (err: unknown) {
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code?: unknown }).code)
-          : '';
-      const inIframe = typeof window !== 'undefined' && window.self !== window.top;
-
-      if (code === 'auth/unauthorized-domain') {
-        const host = typeof window !== 'undefined' ? window.location.hostname : 'domain ini';
-        setAuthError(
-          `Domain pratinjau (${host}) belum ditambahkan ke Authorized Domains Firebase Auth.`
-        );
-        setAuthSuggestNewTab(inIframe);
-      } else if (
-        code === 'auth/popup-blocked' ||
-        code === 'auth/operation-not-supported-in-this-environment' ||
-        inIframe
-      ) {
-        setAuthError(
-          'Login Google membutuhkan jendela popup di luar frame pratinjau. Buka pratinjau di tab penuh untuk masuk dengan akun Google.'
-        );
-        setAuthSuggestNewTab(true);
-      } else {
-        setAuthError('Proses masuk dengan Google dibatalkan. Silakan coba lagi.');
-      }
+    } catch {
+      // Abaikan pembatalan atau penutupan popup masuk Google tanpa menampilkan spanduk merah
     } finally {
       setAuthLoading(false);
     }
@@ -553,7 +521,6 @@ export function IlhamWorkspace() {
 
   const handleFileProcess = async (file: File) => {
     const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
-    setAuthError(null);
 
     if (ext === 'csv' || ext === 'tsv') {
       const text = await file.text();
@@ -1564,35 +1531,6 @@ export function IlhamWorkspace() {
               />
             </div>
           </header>
-
-          {authError && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300">
-              <span>{authError}</span>
-              <div className="flex items-center gap-2 shrink-0">
-                {authSuggestNewTab && (
-                  <a
-                    href={typeof window !== 'undefined' ? window.location.href : '/'}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="rounded-full border border-red-300 bg-white px-2.5 py-0.5 font-medium text-red-700 hover:bg-red-100 dark:border-red-800 dark:bg-[#1e1f20] dark:text-red-300"
-                  >
-                    Buka di Tab Baru
-                  </a>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthError(null);
-                    setAuthSuggestNewTab(false);
-                  }}
-                  aria-label="Tutup pemberitahuan autentikasi"
-                  className="rounded p-0.5 hover:bg-red-100 dark:hover:bg-red-900/40"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-          )}
 
           {voiceNotice && (
             <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-[#f8fafc] px-4 py-1.5 text-xs text-slate-600 dark:border-[#2e3033] dark:bg-[#1e1f20] dark:text-[#9aa0a6]">
