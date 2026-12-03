@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   buildDatasetPromptContext,
   parseCsvText,
@@ -259,14 +260,9 @@ export function IlhamWorkspace() {
     async (firebaseUser: User, cachedForAccount: ConversationItem[]) => {
       try {
         const token = await firebaseUser.getIdToken();
-        const [convRes, connRes] = await Promise.all([
-          fetch('/api/conversations', {
-            headers: { Authorization: `Bearer ${token}` },
-          }),
-          fetch('/api/connectors', {
-            headers: { Authorization: `Bearer ${token}` },
-          }),
-        ]);
+        const convRes = await fetch('/api/conversations', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
 
         if (convRes.ok) {
           const data = (await convRes.json()) as {
@@ -291,11 +287,6 @@ export function IlhamWorkspace() {
           setAccountSyncMode('cloud');
         } else {
           setAccountSyncMode('local');
-        }
-
-        if (connRes.ok) {
-          const cData = (await connRes.json()) as { connectors?: ConnectorRecord[] };
-          setSavedConnectors(cData.connectors ?? []);
         }
       } catch {
         setAccountSyncMode('local');
@@ -960,6 +951,7 @@ export function IlhamWorkspace() {
 
         if (saveRes.ok) {
           const savedData = (await saveRes.json()) as { conversationId: number };
+          setAccountSyncMode('cloud');
           setConversations((prev) =>
             prev.map((c) =>
               c.id === targetConvId ? { ...c, dbId: savedData.conversationId } : c
@@ -2145,46 +2137,49 @@ export function IlhamWorkspace() {
       )}
 
       {/* Confirm Delete Conversation Dialog (Long-press Mobile & Desktop) */}
-      {pendingDeleteConv && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1px]">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="delete-conv-title"
-            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-[#3c4043] dark:bg-[#1e1f20]"
-          >
-            <h2
-              id="delete-conv-title"
-              className="font-display text-base font-semibold text-[#1f1f1f] dark:text-[#e3e3e3]"
+      {pendingDeleteConv &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1px]">
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="delete-conv-title"
+              className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-[#3c4043] dark:bg-[#1e1f20]"
             >
-              Hapus percakapan?
-            </h2>
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-[#9aa0a6]">
-              Percakapan <span className="font-medium text-[#1f1f1f] dark:text-[#e3e3e3]">&ldquo;{pendingDeleteConv.title}&rdquo;</span> akan dihapus dari daftar riwayat Anda.
-            </p>
-            <div className="mt-4 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setPendingDeleteConv(null)}
-                className="rounded-full px-4 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-[#c4c7c5] dark:hover:bg-[#282a2c] transition-colors"
+              <h2
+                id="delete-conv-title"
+                className="font-display text-base font-semibold text-[#1f1f1f] dark:text-[#e3e3e3]"
               >
-                Batal
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  const target = pendingDeleteConv;
-                  setPendingDeleteConv(null);
-                  await handleDeleteConversation(target);
-                }}
-                className="rounded-full bg-red-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-red-700 dark:bg-red-500 dark:hover:bg-red-600 transition-colors"
-              >
-                Hapus
-              </button>
+                Hapus percakapan?
+              </h2>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-[#9aa0a6]">
+                Percakapan <span className="font-medium text-[#1f1f1f] dark:text-[#e3e3e3]">&ldquo;{pendingDeleteConv.title}&rdquo;</span> akan dihapus dari daftar riwayat Anda.
+              </p>
+              <div className="mt-4 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingDeleteConv(null)}
+                  className="rounded-full px-4 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-[#c4c7c5] dark:hover:bg-[#282a2c] transition-colors"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const target = pendingDeleteConv;
+                    setPendingDeleteConv(null);
+                    await handleDeleteConversation(target);
+                  }}
+                  className="rounded-full bg-red-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-red-700 dark:bg-red-500 dark:hover:bg-red-600 transition-colors"
+                >
+                  Hapus
+                </button>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

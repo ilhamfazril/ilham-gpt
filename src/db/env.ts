@@ -58,7 +58,8 @@ export function buildPoolConfigFromEnv(env: DatabaseEnvSource): PoolConfig {
     return {
       connectionString: databaseUrl,
       ssl: isLocal ? false : { rejectUnauthorized: false },
-      max: 5,
+      max: 3,
+      idleTimeoutMillis: 10000,
       connectionTimeoutMillis: 15000,
     };
   }

@@ -1,6 +1,6 @@
 import type { NextRequest } from 'next/server';
 import { getOrCreateUser } from '../db/repository.ts';
-import { adminAuth } from './firebase-admin';
+import { verifyFirebaseIdToken } from './firebase-admin';
 
 export async function authenticateRequest(req: NextRequest) {
   const authHeader = req.headers.get('authorization');
@@ -13,7 +13,7 @@ export async function authenticateRequest(req: NextRequest) {
 
   let decoded;
   try {
-    decoded = await adminAuth.verifyIdToken(token);
+    decoded = await verifyFirebaseIdToken(token);
   } catch (error) {
     console.error('Failed to verify Firebase ID token:', error);
     return null;

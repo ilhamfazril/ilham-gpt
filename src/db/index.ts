@@ -1,4 +1,4 @@
-import { drizzle } from 'drizzle-orm/node-postgres';
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import {
   buildPoolConfigFromEnv,
@@ -8,6 +8,7 @@ import * as schema from './schema.ts';
 
 declare global {
   var _postgresPool: Pool | undefined;
+  var _drizzleDb: NodePgDatabase<typeof schema> | undefined;
   var _schemaReadyPromise: Promise<void> | undefined;
 }
 
@@ -30,9 +31,12 @@ export const createPool = () => {
   return global._postgresPool;
 };
 
-const pool = createPool();
-
-export const db = drizzle(pool, { schema });
+export function getDb(): NodePgDatabase<typeof schema> {
+  if (!global._drizzleDb) {
+    global._drizzleDb = drizzle(createPool(), { schema });
+  }
+  return global._drizzleDb;
+}
 
 export async function ensureDatabaseSchema(): Promise<void> {
   if (!isDatabaseConfigured()) {
@@ -41,6 +45,7 @@ export async function ensureDatabaseSchema(): Promise<void> {
 
   if (!global._schemaReadyPromise) {
     global._schemaReadyPromise = (async () => {
+      const pool = createPool();
       await pool.query(`
         CREATE TABLE IF NOT EXISTS "users" (
           "id" serial PRIMARY KEY NOT NULL,

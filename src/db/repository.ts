@@ -1,5 +1,5 @@
 import { and, desc, eq } from 'drizzle-orm';
-import { db, ensureDatabaseSchema } from './index.ts';
+import { ensureDatabaseSchema, getDb } from './index.ts';
 import { connectors, conversations, datasets, messages, users } from './schema.ts';
 
 export async function getOrCreateUser(
@@ -10,8 +10,7 @@ export async function getOrCreateUser(
 ) {
   try {
     await ensureDatabaseSchema();
-    const result = await db
-      .insert(users)
+    const result = await getDb().insert(users)
       .values({
         uid,
         email,
@@ -37,8 +36,7 @@ export async function getOrCreateUser(
 
 export async function listUserConversations(userId: number) {
   try {
-    return await db
-      .select()
+    return await getDb().select()
       .from(conversations)
       .where(eq(conversations.userId, userId))
       .orderBy(desc(conversations.updatedAt));
@@ -50,8 +48,7 @@ export async function listUserConversations(userId: number) {
 
 export async function createUserConversation(userId: number, title: string, mode: string) {
   try {
-    const [created] = await db
-      .insert(conversations)
+    const [created] = await getDb().insert(conversations)
       .values({
         userId,
         title: title.slice(0, 120) || 'Percakapan Baru',
@@ -67,21 +64,18 @@ export async function createUserConversation(userId: number, title: string, mode
 
 export async function getUserConversationMessages(userId: number, conversationId: number) {
   try {
-    const [conv] = await db
-      .select()
+    const [conv] = await getDb().select()
       .from(conversations)
       .where(and(eq(conversations.id, conversationId), eq(conversations.userId, userId)));
 
     if (!conv) return null;
 
-    const msgs = await db
-      .select()
+    const msgs = await getDb().select()
       .from(messages)
       .where(eq(messages.conversationId, conversationId))
       .orderBy(messages.createdAt, messages.id);
 
-    const linkedDatasets = await db
-      .select()
+    const linkedDatasets = await getDb().select()
       .from(datasets)
       .where(and(eq(datasets.conversationId, conversationId), eq(datasets.userId, userId)))
       .orderBy(desc(datasets.createdAt));
@@ -104,8 +98,7 @@ export async function appendConversationMessages(
   }>
 ) {
   try {
-    const [conv] = await db
-      .select()
+    const [conv] = await getDb().select()
       .from(conversations)
       .where(and(eq(conversations.id, conversationId), eq(conversations.userId, userId)));
 
@@ -113,8 +106,7 @@ export async function appendConversationMessages(
       return null;
     }
 
-    const inserted = await db
-      .insert(messages)
+    const inserted = await getDb().insert(messages)
       .values(
         entries.map((e) => ({
           conversationId,
@@ -126,8 +118,7 @@ export async function appendConversationMessages(
       )
       .returning();
 
-    await db
-      .update(conversations)
+    await getDb().update(conversations)
       .set({ updatedAt: new Date() })
       .where(eq(conversations.id, conversationId));
 
@@ -140,8 +131,7 @@ export async function appendConversationMessages(
 
 export async function deleteUserConversation(userId: number, conversationId: number) {
   try {
-    const deleted = await db
-      .delete(conversations)
+    const deleted = await getDb().delete(conversations)
       .where(and(eq(conversations.id, conversationId), eq(conversations.userId, userId)))
       .returning();
     return deleted.length > 0;
@@ -153,8 +143,7 @@ export async function deleteUserConversation(userId: number, conversationId: num
 
 export async function listUserDatasets(userId: number) {
   try {
-    return await db
-      .select()
+    return await getDb().select()
       .from(datasets)
       .where(eq(datasets.userId, userId))
       .orderBy(desc(datasets.createdAt));
@@ -174,8 +163,7 @@ export async function saveUserDataset(params: {
   sampleRowsJson: string;
 }) {
   try {
-    const [created] = await db
-      .insert(datasets)
+    const [created] = await getDb().insert(datasets)
       .values({
         userId: params.userId,
         conversationId: params.conversationId ?? null,
@@ -195,8 +183,7 @@ export async function saveUserDataset(params: {
 
 export async function listUserConnectors(userId: number) {
   try {
-    return await db
-      .select()
+    return await getDb().select()
       .from(connectors)
       .where(eq(connectors.userId, userId))
       .orderBy(desc(connectors.createdAt));
@@ -214,8 +201,7 @@ export async function createUserConnector(params: {
   lastStatus?: string | null;
 }) {
   try {
-    const [created] = await db
-      .insert(connectors)
+    const [created] = await getDb().insert(connectors)
       .values({
         userId: params.userId,
         name: params.name,
@@ -233,8 +219,7 @@ export async function createUserConnector(params: {
 
 export async function deleteUserConnector(userId: number, connectorId: number) {
   try {
-    const deleted = await db
-      .delete(connectors)
+    const deleted = await getDb().delete(connectors)
       .where(and(eq(connectors.id, connectorId), eq(connectors.userId, userId)))
       .returning();
     return deleted.length > 0;

@@ -10,12 +10,12 @@ import { validateExternalUrl } from '@/lib/url-validator';
 export const runtime = 'nodejs';
 
 export async function GET(req: NextRequest) {
-  const auth = await authenticateRequest(req);
-  if (!auth) {
-    return NextResponse.json({ error: 'Silakan masuk terlebih dahulu.' }, { status: 401 });
-  }
-
   try {
+    const auth = await authenticateRequest(req);
+    if (!auth) {
+      return NextResponse.json({ error: 'Silakan masuk terlebih dahulu.' }, { status: 401 });
+    }
+
     const rows = await listUserConnectors(auth.dbUser.id);
     return NextResponse.json({ connectors: rows });
   } catch (error) {
@@ -27,12 +27,12 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await authenticateRequest(req);
-  if (!auth) {
-    return NextResponse.json({ error: 'Silakan masuk terlebih dahulu.' }, { status: 401 });
-  }
-
   try {
+    const auth = await authenticateRequest(req);
+    if (!auth) {
+      return NextResponse.json({ error: 'Silakan masuk terlebih dahulu.' }, { status: 401 });
+    }
+
     const body = (await req.json()) as {
       name?: string;
       type?: 'rest_api' | 'webhook';
@@ -71,18 +71,18 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const auth = await authenticateRequest(req);
-  if (!auth) {
-    return NextResponse.json({ error: 'Silakan masuk terlebih dahulu.' }, { status: 401 });
-  }
-
-  const idParam = req.nextUrl.searchParams.get('id');
-  const connectorId = Number(idParam);
-  if (!Number.isInteger(connectorId) || connectorId <= 0) {
-    return NextResponse.json({ error: 'ID konektor tidak valid.' }, { status: 400 });
-  }
-
   try {
+    const auth = await authenticateRequest(req);
+    if (!auth) {
+      return NextResponse.json({ error: 'Silakan masuk terlebih dahulu.' }, { status: 401 });
+    }
+
+    const idParam = req.nextUrl.searchParams.get('id');
+    const connectorId = Number(idParam);
+    if (!Number.isInteger(connectorId) || connectorId <= 0) {
+      return NextResponse.json({ error: 'ID konektor tidak valid.' }, { status: 400 });
+    }
+
     const deleted = await deleteUserConnector(auth.dbUser.id, connectorId);
     if (!deleted) {
       return NextResponse.json({ error: 'Konektor tidak ditemukan.' }, { status: 404 });

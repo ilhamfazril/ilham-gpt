@@ -35,7 +35,7 @@ const nextBin = path.resolve(rootDir, 'node_modules', '.bin', 'next');
 const forceDev = process.env.FORCE_NEXT_DEV === '1';
 
 if (!forceDev && !isProductionBuildCurrent(rootDir)) {
-  const buildResult = spawnSync(nextBin, ['build'], {
+  const buildResult = spawnSync(nextBin, ['build', '--webpack'], {
     stdio: 'inherit',
     env: {
       ...process.env,
