@@ -10,8 +10,8 @@ export const metadata: Metadata = {
 const guides = [
   {
     step: '01',
-    heading: 'Memilih Mode Kerja yang Tepat',
-    body: 'Gunakan mode Chat untuk diskusi umum atau terjemahan bahasa daerah/asing, Analisis Data untuk mengolah dataset CSV/Excel/JSON ke dalam grafik Panel Canvas, Riset Web untuk pencarian informasi terbaru lengkap dengan tautan sumber, dan Kode & SQL untuk menyusun skrip teknis.',
+    heading: 'Memilih Alat Kerja yang Tepat',
+    body: 'Gunakan mode Otomatis untuk diskusi cerdas harian, Riset Web untuk pencarian informasi terbaru beserta tautan sumber, Analisis Data & Grafik untuk mengolah dataset CSV/Excel/JSON ke grafik Canvas, Buat Dokumen & Artikel untuk menyusun naskah siap unduh, dan AI Coding untuk pemrograman serta diagnosis error langkah demi langkah.',
   },
   {
     step: '02',

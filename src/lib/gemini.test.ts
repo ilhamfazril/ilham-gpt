@@ -136,3 +136,33 @@ test('classifyGeminiError allows fallback across independent models and never us
   assert.equal(authErr.allowSameKeyModelFallback, false);
 });
 
+test('coder mode prioritizes gemini-3.5-flash, stays focused without noisy web searches, and includes strict error/step-by-step protocol', () => {
+  assert.deepEqual(selectModelChain('coder', 'fast'), [
+    'gemini-3.5-flash',
+    'gemini-3.1-flash-lite',
+    'gemini-3.5-flash-lite',
+  ]);
+  assert.equal(promptWantsCanvas('writer', false, 'Buatkan surat lamaran kerja'), true);
+
+  const codingNormal = detectPromptCapabilities(
+    'coder',
+    'Buatkan REST API login Laravel terbaru dan perbaiki error 500 ini'
+  );
+  assert.equal(codingNormal.useWebSearch, false);
+
+  const codingExplicitUrl = detectPromptCapabilities(
+    'coder',
+    'Cek dokumentasi https://nextjs.org/docs lalu perbaiki route ini'
+  );
+  assert.equal(codingExplicitUrl.useWebSearch, true);
+  assert.equal(codingExplicitUrl.useUrlContext, true);
+
+  const coderInstr = buildIlhamSystemInstruction('coder', false, 'Debug Python');
+  assert.equal(coderInstr.includes('ANTISIPASI ERROR SEBELUM KODE DIBERIKAN'), true);
+  assert.equal(coderInstr.includes('STEP-BY-STEP'), true);
+
+  const writerInstr = buildIlhamSystemInstruction('writer', false, 'Buat artikel');
+  assert.equal(writerInstr.includes('Penulis & Editor Dokumen'), true);
+});
+
+

@@ -165,6 +165,66 @@ export function CanvasPanel({
     }
   };
 
+  const getCodeExtension = (lang: string): string => {
+    const clean = lang.trim().toLowerCase();
+    const map: Record<string, string> = {
+      typescript: 'ts',
+      ts: 'ts',
+      tsx: 'tsx',
+      javascript: 'js',
+      js: 'js',
+      jsx: 'jsx',
+      python: 'py',
+      py: 'py',
+      php: 'php',
+      sql: 'sql',
+      html: 'html',
+      css: 'css',
+      json: 'json',
+      go: 'go',
+      golang: 'go',
+      rust: 'rs',
+      rs: 'rs',
+      java: 'java',
+      kotlin: 'kt',
+      kt: 'kt',
+      dart: 'dart',
+      swift: 'swift',
+      cpp: 'cpp',
+      'c++': 'cpp',
+      c: 'c',
+      csharp: 'cs',
+      cs: 'cs',
+      bash: 'sh',
+      sh: 'sh',
+      shell: 'sh',
+      yaml: 'yaml',
+      yml: 'yml',
+      markdown: 'md',
+      md: 'md',
+    };
+    return map[clean] ?? 'txt';
+  };
+
+  const handleDownloadCodeOrDoc = (content: string) => {
+    if (!content) return;
+    const isCode = Boolean(artifact?.code);
+    const ext = isCode ? getCodeExtension(artifact?.code?.language || '') : 'md';
+    const rawTitle = (artifact?.title || (isCode ? 'ilhamgpt-kode' : 'ilhamgpt-dokumen'))
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 48);
+    const filename = `${rawTitle || 'ilhamgpt'}.${ext}`;
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const codeOrReportContent =
     artifact?.code?.content ??
     artifact?.reportMarkdown ??
@@ -254,7 +314,7 @@ export function CanvasPanel({
                 : 'text-slate-600 hover:text-[#1f1f1f] dark:text-[#9aa0a6] dark:hover:text-[#e3e3e3]'
             }`}
           >
-            Kode & Laporan
+            Kode & Dokumen
           </button>
         </div>
 
@@ -491,29 +551,39 @@ export function CanvasPanel({
           <div className="space-y-3">
             {codeOrReportContent ? (
               <>
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-medium text-slate-500 dark:text-[#9aa0a6]">
                     {artifact?.code
                       ? `Bahasa: ${artifact.code.language}`
-                      : 'Ringkasan Terstruktur'}
+                      : 'Dokumen & Ringkasan Terstruktur'}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => handleCopyText(codeOrReportContent)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#3c4043] dark:text-[#c4c7c5] dark:hover:bg-[#282a2c]"
-                  >
-                    {copied ? (
-                      <>
-                        <Check className="h-3.5 w-3.5 text-[#0f9d58]" />
-                        <span>Disalin</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" />
-                        <span>Salin</span>
-                      </>
-                    )}
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadCodeOrDoc(codeOrReportContent)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#3c4043] dark:text-[#c4c7c5] dark:hover:bg-[#282a2c]"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>Unduh</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyText(codeOrReportContent)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#3c4043] dark:text-[#c4c7c5] dark:hover:bg-[#282a2c]"
+                    >
+                      {copied ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-[#0f9d58]" />
+                          <span>Disalin</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" />
+                          <span>Salin</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
 
                 {artifact?.code ? (

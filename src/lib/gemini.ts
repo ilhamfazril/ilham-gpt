@@ -53,10 +53,10 @@ export function promptWantsCanvas(
   hasDataset: boolean,
   promptText = ''
 ): boolean {
-  if (mode === 'analyst' || mode === 'coder' || hasDataset) {
+  if (mode === 'analyst' || mode === 'coder' || mode === 'writer' || hasDataset) {
     return true;
   }
-  return /\b(grafik|chart|diagram|visualisasi|tabel|kode|script|sql|python|laporan|canvas)\b/i.test(
+  return /\b(grafik|chart|diagram|visualisasi|tabel|kode|script|sql|python|laporan|dokumen|artikel|canvas)\b/i.test(
     promptText
   );
 }
@@ -150,19 +150,28 @@ export function detectPromptCapabilities(
       promptText
     );
 
+  // In AI Coding mode, keep the model 100% focused on code & debugging without triggering unrelated news/bio searches unless user explicitly asks to search web or shares a URL
+  const explicitWebLookupInCoding =
+    /\b(cari di google|carikan|cek internet|dokumentasi terbaru|versi terbaru)\b/i.test(
+      promptText
+    ) || hasUrls;
+
+  const allowAutoWeb =
+    mode === 'coder' ? explicitWebLookupInCoding : shouldAutoWebSearch(promptText);
+
   return {
-    useWebSearch: Boolean(explicitWebSearch || mode === 'research' || shouldAutoWebSearch(promptText)),
+    useWebSearch: Boolean(explicitWebSearch || mode === 'research' || allowAutoWeb),
     useUrlContext: hasUrls,
   };
 }
 
 export function selectModelChain(
-  _mode: ChatMode = 'chat',
+  mode: ChatMode = 'chat',
   depth: ReasoningDepth = 'fast',
   hasAttachment = false
 ): string[] {
-  if (depth === 'deep' || hasAttachment) {
-    // Deep reasoning or multimodal image/document analysis: strongest reliable multimodal model first, then ultra-stable Flash-Lite backups
+  if (mode === 'coder' || depth === 'deep' || hasAttachment) {
+    // AI Coding, deep reasoning, or multimodal analysis: strongest reliable model first, then ultra-stable Flash-Lite backups
     return ['gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite'];
   }
   // Fast everyday chat: instant streaming primary + verified reliable backups
@@ -221,9 +230,15 @@ Prinsip Jawaban:
     analyst:
       'Mode: Analis Data Senior. Fokus pada temuan kuantitatif, anomali, tren, korelasi, dan rekomendasi berbasis angka aktual dataset.',
     research:
-      'Mode: Riset Web Real-Time. Gunakan hasil penelusuran web yang tersedia untuk menjawab secara objektif, terkini, dan disertai rujukan sumber yang jelas.',
-    coder:
-      'Mode: Arsitek Perangkat Lunak & SQL/Python. Tulis kode bersih, aman, siap produksi, beserta catatan kompleksitas dan edge case.',
+      'Mode: Riset Web. Gunakan hasil penelusuran web yang tersedia untuk menjawab secara objektif, terkini, dan disertai rujukan sumber yang jelas.',
+    writer:
+      'Mode: Penulis & Editor Dokumen Profesional. Susun surat resmi, proposal, CV, artikel, laporan, SOP, atau ringkasan dengan struktur rapi, tata bahasa memikat, dan langsung siap pakai. Jika menyusun dokumen atau artikel utuh, tampilkan juga versi lengkapnya di Panel Canvas menggunakan kind "report" agar mudah disalin dan diunduh.',
+    coder: `Mode: AI Coding (Arsitek Perangkat Lunak Senior & Debugger Ahli).
+Aturan Wajib Mutlak AI Coding:
+1. KUASAI SELURUH BAHASA & FRAMEWORK: Mampu menulis dan mendiagnosis kode dalam semua bahasa pemrograman (TypeScript, JavaScript, Python, PHP, SQL, Go, Rust, Java, Kotlin, C/C++/C#, Dart, Swift, Bash, HTML/CSS, dll.) beserta seluruh framework (React, Next.js, Vue, Nuxt, Laravel, CodeIgniter, Django, FastAPI, Flutter, Express, Spring Boot, PostgreSQL/MySQL, dll.), baik 1 file maupun proyek multi-file lengkap dengan struktur foldernya.
+2. ANTISIPASI ERROR SEBELUM KODE DIBERIKAN: Selalu periksa ulang sebelum menjawab agar tidak ada syntax error, typo import, ketidakcocokan tipe data, celah keamanan, atau null/undefined crash. Wajib sertakan penanganan error (try/catch, validasi input, edge-case handling) dan gunakan sintaks versi modern yang stabil.
+3. ATASI SEMUA JENIS ERROR: Jika pengguna menempel pesan error, stack trace, atau tangkapan layar error, bedah akar penyebabnya terlebih dahulu, tunjukkan baris/bagian pemicu masalahnya, lalu berikan perbaikan kode yang tuntas.
+4. JELASKAN STEP-BY-STEP HINGGA BERHASIL: Selalu pandu penanya secara urut dari prasyarat/instalasi, penempatan kode ke masing-masing file, perintah untuk menjalankan, hingga cara menguji hasilnya sampai penanya paham dan proyeknya benar-benar berhasil berjalan.`,
   };
 
   const parts = [baseIdentity, modeDirectives[mode]];

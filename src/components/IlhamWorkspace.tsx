@@ -117,7 +117,8 @@ const MODE_LABELS: Record<ChatMode, string> = {
   chat: 'Chat',
   analyst: 'Analisis Data',
   research: 'Riset Web',
-  coder: 'Kode & SQL',
+  writer: 'Dokumen & Artikel',
+  coder: 'AI Coding',
 };
 
 export function IlhamWorkspace() {
@@ -1429,8 +1430,9 @@ export function IlhamWorkspace() {
       }
 
       const transcript = data.transcript.trim();
+      setIsTranscribingAudio(false);
       if (targetAction === 'send' && sendMessageRef.current && !isStreaming) {
-        await sendMessageRef.current(transcript);
+        void sendMessageRef.current(transcript);
       } else {
         setInputText((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
         setTimeout(() => textareaRef.current?.focus(), 0);
@@ -2096,9 +2098,10 @@ export function IlhamWorkspace() {
                 >
                   {[
                     { id: 'chat' as ChatMode, label: 'Otomatis (Chat Cerdas)', icon: Sparkles },
-                    { id: 'research' as ChatMode, label: 'Riset Web Real-Time', icon: Globe },
+                    { id: 'research' as ChatMode, label: 'Riset Web', icon: Globe },
                     { id: 'analyst' as ChatMode, label: 'Analisis Data & Grafik', icon: BarChart3 },
-                    { id: 'coder' as ChatMode, label: 'Kode & Query SQL', icon: Code2 },
+                    { id: 'writer' as ChatMode, label: 'Buat Dokumen & Artikel', icon: FileText },
+                    { id: 'coder' as ChatMode, label: 'AI Coding', icon: Code2 },
                   ].map((item) => {
                     const Icon = item.icon;
                     const active = mode === item.id;

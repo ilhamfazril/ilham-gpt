@@ -106,7 +106,10 @@ export async function POST(req: NextRequest) {
     }
 
     const mode: ChatMode =
-      body.mode === 'analyst' || body.mode === 'research' || body.mode === 'coder'
+      body.mode === 'analyst' ||
+      body.mode === 'research' ||
+      body.mode === 'writer' ||
+      body.mode === 'coder'
         ? body.mode
         : 'chat';
     const depth: ReasoningDepth = body.depth === 'deep' ? 'deep' : 'fast';
@@ -176,7 +179,10 @@ export async function POST(req: NextRequest) {
     if (useUrlContext) tools.push({ urlContext: {} });
 
     const modelChain = selectModelChain(mode, depth, hasAttachment);
-    const firstByteTimeoutMs = depth === 'deep' || useWebSearch || hasAttachment ? 26000 : 20000;
+    const firstByteTimeoutMs =
+      depth === 'deep' || useWebSearch || hasAttachment || mode === 'coder' || mode === 'writer'
+        ? 26000
+        : 20000;
 
     const startKeyIdx = keyRotationCounter % apiKeys.length;
     keyRotationCounter = (keyRotationCounter + 1) % 100000;

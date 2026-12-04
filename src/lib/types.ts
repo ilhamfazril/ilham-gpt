@@ -1,4 +1,4 @@
-export type ChatMode = 'chat' | 'analyst' | 'research' | 'coder';
+export type ChatMode = 'chat' | 'analyst' | 'research' | 'writer' | 'coder';
 export type ReasoningDepth = 'fast' | 'deep';
 export type ChartKind = 'bar' | 'line' | 'area' | 'donut';
 

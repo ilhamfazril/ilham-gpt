@@ -24,17 +24,17 @@ const capabilities = [
   },
   {
     index: '03',
-    title: 'Riset Web Real-Time dengan Sitasi Sumber',
+    title: 'Riset Web dengan Sitasi Sumber',
     summary:
-      'Mode Riset Web menghubungkan percakapan ke pencarian internet terkini untuk memverifikasi fakta, data pasar, dan regulasi lengkap dengan tautan referensi yang dapat diperiksa langsung.',
+      'Alat Riset Web menghubungkan percakapan ke pencarian internet terkini untuk memverifikasi fakta, profil, berita terbaru, dan data pasar lengkap dengan tautan referensi.',
     meta: 'Pencarian Terkini · Verifikasi Fakta · Tautan Sumber',
   },
   {
     index: '04',
-    title: 'Konektor Data API & Webhook Eksternal',
+    title: 'Buat Dokumen & Artikel serta AI Coding',
     summary:
-      'Tarik data langsung dari endpoint REST API JSON/CSV publik dengan validasi keamanan jaringan, serta kirim ringkasan analisis langsung ke webhook Slack, Discord, atau alur otomatisasi tim.',
-    meta: 'REST API Fetcher · Outbound Webhook · Cloud SQL Sinkron',
+      'Menyusun surat, laporan, dan artikel terstruktur langsung ke Panel Canvas siap unduh, serta AI Coding berfokus penuh yang menguasai berbagai bahasa pemrograman, diagnosis error, dan panduan step-by-step.',
+    meta: 'Dokumen Markdown · Multi-Bahasa Kode · Antisipasi Error',
   },
 ];
 
