@@ -31,10 +31,10 @@ const capabilities = [
   },
   {
     index: '04',
-    title: 'Buat Dokumen & Artikel serta AI Coding',
+    title: 'Buat & Edit Dokumen serta AI Coding',
     summary:
-      'Menyusun surat, laporan, dan artikel terstruktur langsung ke Panel Canvas siap unduh, serta AI Coding berfokus penuh yang menguasai berbagai bahasa pemrograman, diagnosis error, dan panduan step-by-step.',
-    meta: 'Dokumen Markdown · Multi-Bahasa Kode · Antisipasi Error',
+      'Membuat, mengedit, merapikan, dan mengurutkan dokumen maupun spreadsheet langsung ke PDF (.pdf), Word (.docx), Excel (.xlsx), CSV, dan Markdown di Panel Canvas, serta AI Coding berfokus penuh dengan diagnosis error dan panduan step-by-step.',
+    meta: 'PDF, Word (.docx), Excel (.xlsx) · Multi-Bahasa Kode · Antisipasi Error',
   },
 ];
 

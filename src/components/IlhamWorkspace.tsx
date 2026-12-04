@@ -46,6 +46,10 @@ import {
   parseRowsToDataset,
 } from '@/lib/data-analyzer';
 import {
+  applyTableTransform,
+  extractTextFromDocxArrayBuffer,
+} from '@/lib/document-utils';
+import {
   formatConversationAsMarkdown,
   loadAccountConversations,
   loadGuestConversations,
@@ -117,7 +121,7 @@ const MODE_LABELS: Record<ChatMode, string> = {
   chat: 'Chat',
   analyst: 'Analisis Data',
   research: 'Riset Web',
-  writer: 'Dokumen & Artikel',
+  writer: 'Buat & Edit Dokumen',
   coder: 'AI Coding',
 };
 
@@ -590,16 +594,36 @@ export function IlhamWorkspace() {
       const text = await file.text();
       const parsed = parseCsvText(file.name, text);
       setActiveDataset(parsed);
-      setMode('analyst');
+      if (mode !== 'writer') {
+        setMode('analyst');
+      }
       setActiveCanvas(
-        parsed.recommendedChart
+        mode === 'writer'
           ? {
               id: `canvas_${Date.now()}`,
-              kind: 'chart',
+              kind: 'table',
               title: parsed.name,
-              chart: parsed.recommendedChart,
+              table: {
+                columns: parsed.columns.map((c) => c.name),
+                rows: parsed.allRows.slice(0, 500),
+              },
             }
-          : null
+          : parsed.recommendedChart
+            ? {
+                id: `canvas_${Date.now()}`,
+                kind: 'chart',
+                title: parsed.name,
+                chart: parsed.recommendedChart,
+              }
+            : {
+                id: `canvas_${Date.now()}`,
+                kind: 'table',
+                title: parsed.name,
+                table: {
+                  columns: parsed.columns.map((c) => c.name),
+                  rows: parsed.allRows.slice(0, 500),
+                },
+              }
       );
       setCanvasOpen(true);
       return;
@@ -616,16 +640,36 @@ export function IlhamWorkspace() {
         );
         const parsed = parseRowsToDataset(file.name, rows);
         setActiveDataset(parsed);
-        setMode('analyst');
+        if (mode !== 'writer') {
+          setMode('analyst');
+        }
         setActiveCanvas(
-          parsed.recommendedChart
+          mode === 'writer'
             ? {
                 id: `canvas_${Date.now()}`,
-                kind: 'chart',
+                kind: 'table',
                 title: parsed.name,
-                chart: parsed.recommendedChart,
+                table: {
+                  columns: parsed.columns.map((c) => c.name),
+                  rows: parsed.allRows.slice(0, 500),
+                },
               }
-            : null
+            : parsed.recommendedChart
+              ? {
+                  id: `canvas_${Date.now()}`,
+                  kind: 'chart',
+                  title: parsed.name,
+                  chart: parsed.recommendedChart,
+                }
+              : {
+                  id: `canvas_${Date.now()}`,
+                  kind: 'table',
+                  title: parsed.name,
+                  table: {
+                    columns: parsed.columns.map((c) => c.name),
+                    rows: parsed.allRows.slice(0, 500),
+                  },
+                }
         );
         setCanvasOpen(true);
       }
@@ -637,21 +681,58 @@ export function IlhamWorkspace() {
       try {
         const parsed = parseJsonText(file.name, text);
         setActiveDataset(parsed);
-        setMode('analyst');
+        if (mode !== 'writer') {
+          setMode('analyst');
+        }
         setActiveCanvas(
-          parsed.recommendedChart
+          mode === 'writer'
             ? {
                 id: `canvas_${Date.now()}`,
-                kind: 'chart',
+                kind: 'table',
                 title: parsed.name,
-                chart: parsed.recommendedChart,
+                table: {
+                  columns: parsed.columns.map((c) => c.name),
+                  rows: parsed.allRows.slice(0, 500),
+                },
               }
-            : null
+            : parsed.recommendedChart
+              ? {
+                  id: `canvas_${Date.now()}`,
+                  kind: 'chart',
+                  title: parsed.name,
+                  chart: parsed.recommendedChart,
+                }
+              : null
         );
         setCanvasOpen(true);
       } catch {
         setTextFileContext({ name: file.name, content: text.slice(0, 14000) });
       }
+      return;
+    }
+
+    if (ext === 'docx') {
+      if (file.size > 8 * 1024 * 1024) {
+        setVoiceNotice('Ukuran berkas Word (.docx) maksimal 8 MB agar dapat diproses dengan cepat.');
+        return;
+      }
+      try {
+        const extractedText = await extractTextFromDocxArrayBuffer(await file.arrayBuffer());
+        if (!extractedText) {
+          setVoiceNotice(
+            'Berkas Word (.docx) tidak berisi teks yang terbaca. Jika isinya gambar pindaian, silakan ekspor ke PDF atau foto.'
+          );
+          return;
+        }
+        setTextFileContext({ name: file.name, content: extractedText.slice(0, 14000) });
+      } catch {
+        setVoiceNotice('Gagal membaca isi berkas Word (.docx). Pastikan berkas tidak rusak atau terkunci password.');
+      }
+      return;
+    }
+
+    if (ext === 'doc') {
+      setVoiceNotice('Format .doc lawas belum didukung langsung. Simpan ulang file sebagai .docx atau .pdf terlebih dahulu.');
       return;
     }
 
@@ -944,18 +1025,44 @@ export function IlhamWorkspace() {
       abortControllerRef.current = null;
     }
 
+    let resolvedFinalCanvas = finalCanvas;
+    let updatedDatasetAfterTransform: DatasetAnalysis | null = null;
+    if (
+      finalCanvas?.kind === 'table_transform' &&
+      finalCanvas.tableTransform &&
+      effectiveDataset &&
+      effectiveDataset.allRows.length > 0
+    ) {
+      const transformed = applyTableTransform(
+        effectiveDataset.columns.map((c) => c.name),
+        effectiveDataset.allRows,
+        finalCanvas.tableTransform
+      );
+      updatedDatasetAfterTransform = parseRowsToDataset(effectiveDataset.name, transformed.rows);
+      setActiveDataset(updatedDatasetAfterTransform);
+      resolvedFinalCanvas = {
+        ...finalCanvas,
+        kind: 'table',
+        table: {
+          columns: transformed.columns,
+          rows: transformed.rows.slice(0, 500),
+        },
+      };
+    }
+
     setConversations((prev) =>
       prev.map((c) =>
         c.id === targetConvId
           ? {
               ...c,
+              dataset: updatedDatasetAfterTransform ?? c.dataset,
               messages: c.messages.map((m) =>
                 m.id === assistantMsgId
                   ? {
                       ...m,
                       content: streamError && !finalContent ? '' : finalContent,
                       sources: finalSources,
-                      canvas: finalCanvas ?? undefined,
+                      canvas: resolvedFinalCanvas ?? undefined,
                       webSearchDegraded: finalWebSearchDegraded,
                       statusNote: undefined,
                       error: streamError ?? undefined,
@@ -968,8 +1075,8 @@ export function IlhamWorkspace() {
       )
     );
 
-    if (finalCanvas) {
-      setActiveCanvas(finalCanvas);
+    if (resolvedFinalCanvas) {
+      setActiveCanvas(resolvedFinalCanvas);
       setCanvasOpen(true);
     }
 
@@ -998,7 +1105,7 @@ export function IlhamWorkspace() {
                 role: 'assistant',
                 content: finalContent,
                 sourcesJson: finalSources.length ? JSON.stringify(finalSources) : null,
-                canvasJson: finalCanvas ? JSON.stringify(finalCanvas) : null,
+                canvasJson: resolvedFinalCanvas ? JSON.stringify(resolvedFinalCanvas) : null,
               },
             ],
           }),
@@ -2100,7 +2207,7 @@ export function IlhamWorkspace() {
                     { id: 'chat' as ChatMode, label: 'Otomatis (Chat Cerdas)', icon: Sparkles },
                     { id: 'research' as ChatMode, label: 'Riset Web', icon: Globe },
                     { id: 'analyst' as ChatMode, label: 'Analisis Data & Grafik', icon: BarChart3 },
-                    { id: 'writer' as ChatMode, label: 'Buat Dokumen & Artikel', icon: FileText },
+                    { id: 'writer' as ChatMode, label: 'Buat & Edit Dokumen', icon: FileText },
                     { id: 'coder' as ChatMode, label: 'AI Coding', icon: Code2 },
                   ].map((item) => {
                     const Icon = item.icon;
@@ -2356,7 +2463,7 @@ export function IlhamWorkspace() {
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept=".csv,.tsv,.xlsx,.xls,.json,.txt,.md,.sql,.py,.log,.xml,.yaml,.yml,.html,.css,.js,.ts,.tsx,.jsx,.php,.java,.cpp,.c,.sh,.pdf,.mp3,.wav,.m4a,.ogg,.webm,.aac,.flac"
+                      accept=".csv,.tsv,.xlsx,.xls,.json,.docx,.doc,.pdf,.txt,.md,.sql,.py,.log,.xml,.yaml,.yml,.html,.css,.js,.ts,.tsx,.jsx,.php,.java,.cpp,.c,.sh,.mp3,.wav,.m4a,.ogg,.webm,.aac,.flac"
                       className="hidden"
                       onChange={(e) => {
                         const file = e.target.files?.[0];

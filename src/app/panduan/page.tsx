@@ -11,12 +11,12 @@ const guides = [
   {
     step: '01',
     heading: 'Memilih Alat Kerja yang Tepat',
-    body: 'Gunakan mode Otomatis untuk diskusi cerdas harian, Riset Web untuk pencarian informasi terbaru beserta tautan sumber, Analisis Data & Grafik untuk mengolah dataset CSV/Excel/JSON ke grafik Canvas, Buat Dokumen & Artikel untuk menyusun naskah siap unduh, dan AI Coding untuk pemrograman serta diagnosis error langkah demi langkah.',
+    body: 'Gunakan mode Otomatis untuk diskusi cerdas harian, Riset Web untuk pencarian informasi terbaru beserta tautan sumber, Analisis Data & Grafik untuk mengolah dataset CSV/Excel/JSON ke grafik Canvas, Buat & Edit Dokumen untuk menyusun, mengedit, atau merapikan file PDF, Word (.docx), dan Excel (.xlsx), serta AI Coding untuk pemrograman serta diagnosis error langkah demi langkah.',
   },
   {
     step: '02',
-    heading: 'Mengunggah Data & Menjelajahi Panel Canvas',
-    body: 'Klik tombol Lampirkan File atau seret file CSV, Excel (.xlsx), atau JSON ke kolom input. IlhamGPT otomatis menghitung statistik tiap kolom dan menyiapkan tab Visualisasi (Bar, Line, Area, Donut), Tabel Data dengan pencarian & pengurutan, serta ekspor CSV/SVG.',
+    heading: 'Mengunggah Dokumen, Dataset & Panel Canvas',
+    body: 'Klik tombol + atau seret file CSV, Excel (.xlsx), Word (.docx), PDF, atau JSON ke kolom input. IlhamGPT otomatis memproses isi dokumen atau menghitung statistik tiap kolom dan menyiapkan tab Visualisasi, Tabel Data (pencarian, pengurutan, ekspor Excel/PDF/CSV), serta ekspor dokumen ke PDF, Word (.docx), dan Markdown.',
   },
   {
     step: '03',

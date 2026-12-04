@@ -23,9 +23,24 @@ export interface ChartSpec {
   data: ChartDataPoint[];
 }
 
+export interface TableTransformSpec {
+  trimWhitespace?: boolean;
+  dropEmptyRows?: boolean;
+  dedupe?: boolean;
+  filterContains?: {
+    column: string;
+    value: string;
+  };
+  sortBy?: {
+    column: string;
+    direction: 'asc' | 'desc';
+  };
+  renameColumns?: Record<string, string>;
+}
+
 export interface CanvasArtifact {
   id: string;
-  kind: 'chart' | 'table' | 'code' | 'report';
+  kind: 'chart' | 'table' | 'table_transform' | 'code' | 'report';
   title: string;
   summary?: string;
   chart?: ChartSpec;
@@ -38,6 +53,7 @@ export interface CanvasArtifact {
     columns: string[];
     rows: Record<string, unknown>[];
   };
+  tableTransform?: TableTransformSpec;
 }
 
 export interface ColumnStat {

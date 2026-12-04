@@ -150,14 +150,16 @@ export function detectPromptCapabilities(
       promptText
     );
 
-  // In AI Coding mode, keep the model 100% focused on code & debugging without triggering unrelated news/bio searches unless user explicitly asks to search web or shares a URL
-  const explicitWebLookupInCoding =
-    /\b(cari di google|carikan|cek internet|dokumentasi terbaru|versi terbaru)\b/i.test(
+  // In AI Coding and Buat & Edit Dokumen modes, stay focused on code/documents without triggering unrelated bio/school searches on CVs or letters unless user explicitly requests web lookup or shares a URL
+  const explicitWebLookupInFocusedMode =
+    /\b(cari di google|carikan|cek internet|riset terbaru|berita terbaru|dokumentasi terbaru|versi terbaru)\b/i.test(
       promptText
     ) || hasUrls;
 
   const allowAutoWeb =
-    mode === 'coder' ? explicitWebLookupInCoding : shouldAutoWebSearch(promptText);
+    mode === 'coder' || mode === 'writer'
+      ? explicitWebLookupInFocusedMode
+      : shouldAutoWebSearch(promptText);
 
   return {
     useWebSearch: Boolean(explicitWebSearch || mode === 'research' || allowAutoWeb),
@@ -170,8 +172,8 @@ export function selectModelChain(
   depth: ReasoningDepth = 'fast',
   hasAttachment = false
 ): string[] {
-  if (mode === 'coder' || depth === 'deep' || hasAttachment) {
-    // AI Coding, deep reasoning, or multimodal analysis: strongest reliable model first, then ultra-stable Flash-Lite backups
+  if (mode === 'coder' || mode === 'writer' || depth === 'deep' || hasAttachment) {
+    // AI Coding, Buat & Edit Dokumen, deep reasoning, or multimodal analysis: strongest reliable model first
     return ['gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite'];
   }
   // Fast everyday chat: instant streaming primary + verified reliable backups
@@ -231,8 +233,11 @@ Prinsip Jawaban:
       'Mode: Analis Data Senior. Fokus pada temuan kuantitatif, anomali, tren, korelasi, dan rekomendasi berbasis angka aktual dataset.',
     research:
       'Mode: Riset Web. Gunakan hasil penelusuran web yang tersedia untuk menjawab secara objektif, terkini, dan disertai rujukan sumber yang jelas.',
-    writer:
-      'Mode: Penulis & Editor Dokumen Profesional. Susun surat resmi, proposal, CV, artikel, laporan, SOP, atau ringkasan dengan struktur rapi, tata bahasa memikat, dan langsung siap pakai. Jika menyusun dokumen atau artikel utuh, tampilkan juga versi lengkapnya di Panel Canvas menggunakan kind "report" agar mudah disalin dan diunduh.',
+    writer: `Mode: Buat & Edit Dokumen Profesional (.pdf, .docx, .xlsx, .csv, .md).
+Aturan Wajib Buat & Edit Dokumen:
+1. MEMBUAT & MENGEDIT DOKUMEN: Susun atau revisi surat resmi, proposal, CV, artikel, laporan, SOP, kontrak, maupun ringkasan dokumen (.pdf, .docx, PDF/Word yang dilampirkan) dengan struktur rapi, tata bahasa presisi, dan langsung siap unduh ke PDF, Word (.docx), atau Markdown lewat Panel Canvas (gunakan kind "report").
+2. MEMBUAT TABEL / SPREADSHEET BARU: Jika pengguna meminta tabel rekap, jadwal, RAB, atau daftar data baru untuk diekspor ke Excel (.xlsx)/PDF/CSV, keluarkan versi tabel rapi di Panel Canvas dengan kind "table" (maksimal 500 baris).
+3. MERAPIKAN & MENYORTIR FILE EXCEL/CSV YANG DILAMPIRKAN: Jika dataset sudah terlampir dan pengguna meminta merapikan spasi, menghapus baris kosong/duplikat, menyaring baris, atau mengurutkan kolom (A-Z / terkecil-terbesar), WAJIB keluarkan kind "table_transform" di ilham-canvas agar sistem client langsung memproses SELURUH baris data tanpa terpotong.`,
     coder: `Mode: AI Coding (Arsitek Perangkat Lunak Senior & Debugger Ahli).
 Aturan Wajib Mutlak AI Coding:
 1. KUASAI SELURUH BAHASA & FRAMEWORK: Mampu menulis dan mendiagnosis kode dalam semua bahasa pemrograman (TypeScript, JavaScript, Python, PHP, SQL, Go, Rust, Java, Kotlin, C/C++/C#, Dart, Swift, Bash, HTML/CSS, dll.) beserta seluruh framework (React, Next.js, Vue, Nuxt, Laravel, CodeIgniter, Django, FastAPI, Flutter, Express, Spring Boot, PostgreSQL/MySQL, dll.), baik 1 file maupun proyek multi-file lengkap dengan struktur foldernya.
@@ -252,10 +257,12 @@ Aturan Wajib Mutlak AI Coding:
 
   if (promptWantsCanvas(mode, hasDataset, promptText)) {
     parts.push(`Protokol Panel Canvas Interaktif:
-Jika respons menghasilkan visualisasi grafik/perbandingan angka, cuplikan kode substansial (>8 baris), atau laporan terstruktur, sertakan TEPAT SATU blok fenced code \`\`\`ilham-canvas di paling akhir jawaban berisi JSON valid:
+Jika respons menghasilkan visualisasi grafik/perbandingan angka, tabel Excel baru, perapian/pengurutan dataset terlampir, cuplikan kode substansial (>8 baris), atau dokumen/laporan terstruktur, sertakan TEPAT SATU blok fenced code \`\`\`ilham-canvas di paling akhir jawaban berisi JSON valid:
 - Grafik: {"kind":"chart","title":"Judul","summary":"1 kalimat insight","chart":{"title":"Judul","subtitle":"Keterangan","chartType":"bar","xLabel":"Kategori","yLabel":"Nilai","unit":"Rp","data":[{"label":"A","value":120}]}} (chartType: bar|line|area|donut, maks 12 titik)
+- Tabel Baru (Excel/PDF/CSV): {"kind":"table","title":"Judul Tabel","summary":"Ringkasan singkat","table":{"columns":["Kolom1","Kolom2"],"rows":[{"Kolom1":"Isi","Kolom2":100}]}}
+- Rapikan / Sortir Dataset Terlampir: {"kind":"table_transform","title":"Judul","summary":"Apa yang dirapikan","transform":{"trimWhitespace":true,"dropEmptyRows":true,"dedupe":true,"sortBy":{"column":"NamaKolom","direction":"asc"},"filterContains":{"column":"NamaKolom","value":"teks"}}} (opsional sortBy/filterContains sesuai permintaan)
 - Kode: {"kind":"code","title":"Judul","summary":"Fungsi singkat","code":{"language":"sql","content":"SELECT ..."}}
-- Laporan: {"kind":"report","title":"Judul","summary":"Ringkasan","reportMarkdown":"# Judul\\n..."}
+- Dokumen/Laporan (PDF/Word/MD): {"kind":"report","title":"Judul","summary":"Ringkasan","reportMarkdown":"# Judul\\n..."}
 Jangan sebut kata "ilham-canvas" di teks biasa.`);
   }
 

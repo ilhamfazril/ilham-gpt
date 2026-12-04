@@ -60,6 +60,76 @@ export function parseCanvasFromMarkdown(rawText: string): ParsedAssistantRespons
       }
     }
 
+    if (kind === 'table' && parsed.table && typeof parsed.table === 'object') {
+      const tbl = parsed.table as Record<string, unknown>;
+      const rawRows = Array.isArray(tbl.rows)
+        ? tbl.rows.filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
+        : [];
+      const rawCols = Array.isArray(tbl.columns)
+        ? tbl.columns.map((c) => String(c)).filter(Boolean)
+        : rawRows.length > 0
+          ? Object.keys(rawRows[0])
+          : [];
+
+      if (rawCols.length > 0) {
+        return {
+          displayMarkdown,
+          canvas: {
+            id: `canvas_${Date.now()}`,
+            kind: 'table',
+            title: String(parsed.title ?? 'Tabel Dokumen'),
+            summary: parsed.summary ? String(parsed.summary) : undefined,
+            table: {
+              columns: rawCols,
+              rows: rawRows.slice(0, 500),
+            },
+          },
+        };
+      }
+    }
+
+    if (kind === 'table_transform' && parsed.transform && typeof parsed.transform === 'object') {
+      const tr = parsed.transform as Record<string, unknown>;
+      const sortRaw =
+        tr.sortBy && typeof tr.sortBy === 'object'
+          ? (tr.sortBy as Record<string, unknown>)
+          : null;
+      const filterRaw =
+        tr.filterContains && typeof tr.filterContains === 'object'
+          ? (tr.filterContains as Record<string, unknown>)
+          : null;
+      return {
+        displayMarkdown,
+        canvas: {
+          id: `canvas_${Date.now()}`,
+          kind: 'table_transform',
+          title: String(parsed.title ?? 'Data Dirapikan'),
+          summary: parsed.summary ? String(parsed.summary) : undefined,
+          tableTransform: {
+            trimWhitespace: tr.trimWhitespace !== false,
+            dropEmptyRows: tr.dropEmptyRows !== false,
+            dedupe: Boolean(tr.dedupe),
+            sortBy:
+              sortRaw && typeof sortRaw.column === 'string' && sortRaw.column.trim()
+                ? {
+                    column: sortRaw.column.trim(),
+                    direction: sortRaw.direction === 'desc' ? 'desc' : 'asc',
+                  }
+                : undefined,
+            filterContains:
+              filterRaw &&
+              typeof filterRaw.column === 'string' &&
+              typeof filterRaw.value === 'string'
+                ? {
+                    column: filterRaw.column.trim(),
+                    value: filterRaw.value,
+                  }
+                : undefined,
+          },
+        },
+      };
+    }
+
     if (kind === 'code' && parsed.code && typeof parsed.code === 'object') {
       const codeObj = parsed.code as Record<string, unknown>;
       return {
@@ -83,7 +153,7 @@ export function parseCanvasFromMarkdown(rawText: string): ParsedAssistantRespons
         canvas: {
           id: `canvas_${Date.now()}`,
           kind: 'report',
-          title: String(parsed.title ?? 'Laporan Analisis'),
+          title: String(parsed.title ?? 'Dokumen IlhamGPT'),
           summary: parsed.summary ? String(parsed.summary) : undefined,
           reportMarkdown: parsed.reportMarkdown,
         },

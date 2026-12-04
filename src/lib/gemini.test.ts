@@ -161,8 +161,28 @@ test('coder mode prioritizes gemini-3.5-flash, stays focused without noisy web s
   assert.equal(coderInstr.includes('ANTISIPASI ERROR SEBELUM KODE DIBERIKAN'), true);
   assert.equal(coderInstr.includes('STEP-BY-STEP'), true);
 
-  const writerInstr = buildIlhamSystemInstruction('writer', false, 'Buat artikel');
-  assert.equal(writerInstr.includes('Penulis & Editor Dokumen'), true);
-});
+  const writerInstr = buildIlhamSystemInstruction('writer', true, 'Rapikan Excel ini dan buatkan PDF');
+  assert.equal(writerInstr.includes('Buat & Edit Dokumen'), true);
+  assert.equal(writerInstr.includes('table_transform'), true);
+  assert.equal(writerInstr.includes('"kind":"table"'), true);
 
+  assert.deepEqual(selectModelChain('writer', 'fast'), [
+    'gemini-3.5-flash',
+    'gemini-3.1-flash-lite',
+    'gemini-3.5-flash-lite',
+  ]);
+
+  const writerCv = detectPromptCapabilities(
+    'writer',
+    'Buatkan CV untuk lulusan SMK jurusan RPL dengan riwayat pekerjaan freelance'
+  );
+  assert.equal(writerCv.useWebSearch, false);
+
+  const writerWithUrl = detectPromptCapabilities(
+    'writer',
+    'Edit profil perusahaan ini berdasarkan https://contohperusahaan.co.id lalu buatkan DOCX'
+  );
+  assert.equal(writerWithUrl.useWebSearch, true);
+  assert.equal(writerWithUrl.useUrlContext, true);
+});
 

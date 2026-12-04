@@ -12,6 +12,12 @@ import { useEffect, useMemo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { buildChartSeries, formatDatasetAsCsv } from '@/lib/data-analyzer';
+import {
+  buildDocxBlob,
+  buildPdfBlob,
+  buildXlsxBlob,
+  extractMarkdownTable,
+} from '@/lib/document-utils';
 import type { CanvasArtifact, ChartKind, DatasetAnalysis } from '@/lib/types';
 import { ChartRenderer } from './ChartRenderer';
 
@@ -33,9 +39,11 @@ export function CanvasPanel({
   const defaultTab: CanvasTab =
     artifact?.kind === 'code' || artifact?.kind === 'report'
       ? 'code'
-      : artifact?.chart || dataset?.recommendedChart
-        ? 'chart'
-        : 'table';
+      : artifact?.kind === 'table' || artifact?.kind === 'table_transform'
+        ? 'table'
+        : artifact?.chart || dataset?.recommendedChart
+          ? 'chart'
+          : 'table';
 
   const [tab, setTab] = useState<CanvasTab>(defaultTab);
   const [chartTypeOverride, setChartTypeOverride] = useState<ChartKind | undefined>(
@@ -52,6 +60,7 @@ export function CanvasPanel({
   const [sortCol, setSortCol] = useState<string>('');
   const [sortAsc, setSortAsc] = useState<boolean>(true);
   const [copied, setCopied] = useState(false);
+  const [exportingFormat, setExportingFormat] = useState<string | null>(null);
 
   const activeChart = useMemo(() => {
     if (
@@ -91,9 +100,9 @@ export function CanvasPanel({
     return [];
   }, [artifact, dataset]);
 
-  const filteredRows = useMemo(() => {
+  const processedTableRows = useMemo(() => {
     const q = tableSearch.trim().toLowerCase();
-    let list = q
+    const list = q
       ? rawRows.filter((row) =>
           tableColumns.some((col) =>
             String(row[col] ?? '')
@@ -113,12 +122,17 @@ export function CanvasPanel({
           return sortAsc ? an - bn : bn - an;
         }
         return sortAsc
-          ? String(av ?? '').localeCompare(String(bv ?? ''), 'id')
-          : String(bv ?? '').localeCompare(String(av ?? ''), 'id');
+          ? String(av ?? '').localeCompare(String(bv ?? ''), 'id', { numeric: true })
+          : String(bv ?? '').localeCompare(String(av ?? ''), 'id', { numeric: true });
       });
     }
-    return list.slice(0, 200);
+    return list;
   }, [rawRows, tableColumns, tableSearch, sortCol, sortAsc]);
+
+  const filteredRows = useMemo(
+    () => processedTableRows.slice(0, 200),
+    [processedTableRows]
+  );
 
   const numericCols = useMemo(
     () => (dataset?.columns ?? []).filter((c) => c.type === 'numeric'),
@@ -129,16 +143,65 @@ export function CanvasPanel({
     [dataset]
   );
 
-  const handleDownloadCsv = () => {
-    if (tableColumns.length === 0) return;
-    const csv = formatDatasetAsCsv(tableColumns, rawRows);
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const getSafeBaseFilename = (fallback = 'ilhamgpt-dokumen') => {
+    const raw = (artifact?.title || dataset?.name?.replace(/\.[^.]+$/, '') || fallback)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 48);
+    return raw || fallback;
+  };
+
+  const triggerBlobDownload = (blob: Blob, filename: string) => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${dataset?.name?.replace(/\.[^.]+$/, '') || 'ilhamgpt-data'}.csv`;
+    a.download = filename;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleDownloadCsv = () => {
+    if (tableColumns.length === 0) return;
+    const csv = formatDatasetAsCsv(tableColumns, processedTableRows);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    triggerBlobDownload(blob, `${getSafeBaseFilename('ilhamgpt-data')}.csv`);
+  };
+
+  const handleDownloadXlsx = async (
+    cols: string[],
+    rows: Record<string, unknown>[],
+    titleLabel?: string
+  ) => {
+    if (cols.length === 0 || exportingFormat) return;
+    setExportingFormat('xlsx');
+    try {
+      const blob = await buildXlsxBlob(
+        titleLabel || artifact?.title || dataset?.name || 'Data',
+        cols,
+        rows
+      );
+      triggerBlobDownload(blob, `${getSafeBaseFilename('ilhamgpt-data')}.xlsx`);
+    } finally {
+      setExportingFormat(null);
+    }
+  };
+
+  const handleDownloadTablePdf = async () => {
+    if (tableColumns.length === 0 || exportingFormat) return;
+    setExportingFormat('table-pdf');
+    try {
+      const docTitle = artifact?.title || dataset?.name || 'Tabel Data IlhamGPT';
+      const blob = await buildPdfBlob(docTitle, artifact?.summary || '', {
+        columns: tableColumns,
+        rows: processedTableRows,
+      });
+      triggerBlobDownload(blob, `${getSafeBaseFilename('ilhamgpt-tabel')}.pdf`);
+    } finally {
+      setExportingFormat(null);
+    }
   };
 
   const handleDownloadSvg = () => {
@@ -210,19 +273,33 @@ export function CanvasPanel({
     if (!content) return;
     const isCode = Boolean(artifact?.code);
     const ext = isCode ? getCodeExtension(artifact?.code?.language || '') : 'md';
-    const rawTitle = (artifact?.title || (isCode ? 'ilhamgpt-kode' : 'ilhamgpt-dokumen'))
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '')
-      .slice(0, 48);
-    const filename = `${rawTitle || 'ilhamgpt'}.${ext}`;
+    const filename = `${getSafeBaseFilename(isCode ? 'ilhamgpt-kode' : 'ilhamgpt-dokumen')}.${ext}`;
     const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, filename);
+  };
+
+  const handleDownloadDocumentPdf = async (content: string) => {
+    if (!content || exportingFormat) return;
+    setExportingFormat('doc-pdf');
+    try {
+      const docTitle = artifact?.title || 'Dokumen IlhamGPT';
+      const blob = await buildPdfBlob(docTitle, content);
+      triggerBlobDownload(blob, `${getSafeBaseFilename('ilhamgpt-dokumen')}.pdf`);
+    } finally {
+      setExportingFormat(null);
+    }
+  };
+
+  const handleDownloadDocumentDocx = async (content: string) => {
+    if (!content || exportingFormat) return;
+    setExportingFormat('docx');
+    try {
+      const docTitle = artifact?.title || 'Dokumen IlhamGPT';
+      const blob = await buildDocxBlob(docTitle, content);
+      triggerBlobDownload(blob, `${getSafeBaseFilename('ilhamgpt-dokumen')}.docx`);
+    } finally {
+      setExportingFormat(null);
+    }
   };
 
   const codeOrReportContent =
@@ -237,6 +314,11 @@ export function CanvasPanel({
           )
           .join('\n')}`
       : '');
+
+  const embeddedReportTable = useMemo(() => {
+    if (artifact?.code || !codeOrReportContent) return null;
+    return extractMarkdownTable(codeOrReportContent);
+  }, [artifact?.code, codeOrReportContent]);
 
   return (
     <aside
@@ -473,16 +555,38 @@ export function CanvasPanel({
                     onChange={(e) => setTableSearch(e.target.value)}
                     placeholder="Cari di dalam tabel..."
                     aria-label="Cari di dalam tabel"
-                    className="w-full sm:w-64 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-[#1f1f1f] placeholder:text-slate-400 focus:border-[#1a73e8] focus:outline-none dark:border-[#3c4043] dark:bg-[#1e1f20] dark:text-[#e3e3e3] dark:focus:border-[#8ab4f8]"
+                    className="w-full sm:w-56 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-[#1f1f1f] placeholder:text-slate-400 focus:border-[#1a73e8] focus:outline-none dark:border-[#3c4043] dark:bg-[#1e1f20] dark:text-[#e3e3e3] dark:focus:border-[#8ab4f8]"
                   />
-                  <button
-                    type="button"
-                    onClick={handleDownloadCsv}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#3c4043] dark:text-[#c4c7c5] dark:hover:bg-[#282a2c] whitespace-nowrap"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>Ekspor CSV</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={exportingFormat !== null}
+                      onClick={() =>
+                        handleDownloadXlsx(tableColumns, processedTableRows, artifact?.title)
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-[#3c4043] dark:text-[#c4c7c5] dark:hover:bg-[#282a2c] whitespace-nowrap"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>{exportingFormat === 'xlsx' ? 'Menyiapkan...' : 'Excel (.xlsx)'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={exportingFormat !== null}
+                      onClick={handleDownloadTablePdf}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-[#3c4043] dark:text-[#c4c7c5] dark:hover:bg-[#282a2c] whitespace-nowrap"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>{exportingFormat === 'table-pdf' ? 'Menyiapkan...' : 'PDF'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDownloadCsv}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#3c4043] dark:text-[#c4c7c5] dark:hover:bg-[#282a2c] whitespace-nowrap"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>CSV</span>
+                    </button>
+                  </div>
                 </div>
 
                 <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-[#2e3033]">
@@ -557,19 +661,67 @@ export function CanvasPanel({
                       ? `Bahasa: ${artifact.code.language}`
                       : 'Dokumen & Ringkasan Terstruktur'}
                   </span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadCodeOrDoc(codeOrReportContent)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#3c4043] dark:text-[#c4c7c5] dark:hover:bg-[#282a2c]"
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                      <span>Unduh</span>
-                    </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {artifact?.code ? (
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadCodeOrDoc(codeOrReportContent)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#3c4043] dark:text-[#c4c7c5] dark:hover:bg-[#282a2c] whitespace-nowrap"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>Unduh</span>
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          disabled={exportingFormat !== null}
+                          onClick={() => handleDownloadDocumentPdf(codeOrReportContent)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-[#3c4043] dark:text-[#c4c7c5] dark:hover:bg-[#282a2c] whitespace-nowrap"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          <span>{exportingFormat === 'doc-pdf' ? 'Menyiapkan...' : 'Unduh .pdf'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={exportingFormat !== null}
+                          onClick={() => handleDownloadDocumentDocx(codeOrReportContent)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-[#3c4043] dark:text-[#c4c7c5] dark:hover:bg-[#282a2c] whitespace-nowrap"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          <span>{exportingFormat === 'docx' ? 'Menyiapkan...' : 'Unduh .docx'}</span>
+                        </button>
+                        {embeddedReportTable && (
+                          <button
+                            type="button"
+                            disabled={exportingFormat !== null}
+                            onClick={() =>
+                              handleDownloadXlsx(
+                                embeddedReportTable.columns,
+                                embeddedReportTable.rows,
+                                artifact?.title
+                              )
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-[#3c4043] dark:text-[#c4c7c5] dark:hover:bg-[#282a2c] whitespace-nowrap"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>{exportingFormat === 'xlsx' ? 'Menyiapkan...' : 'Unduh .xlsx'}</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadCodeOrDoc(codeOrReportContent)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#3c4043] dark:text-[#c4c7c5] dark:hover:bg-[#282a2c] whitespace-nowrap"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          <span>.md</span>
+                        </button>
+                      </>
+                    )}
                     <button
                       type="button"
                       onClick={() => handleCopyText(codeOrReportContent)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#3c4043] dark:text-[#c4c7c5] dark:hover:bg-[#282a2c]"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#3c4043] dark:text-[#c4c7c5] dark:hover:bg-[#282a2c] whitespace-nowrap"
                     >
                       {copied ? (
                         <>
