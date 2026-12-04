@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 export const metadata: Metadata = {
   title: 'Panduan Penggunaan & Prompt Analisis Data',
   description:
-    'Panduan lengkap menggunakan IlhamGPT untuk mengolah file CSV/Excel, bertanya dalam bahasa daerah Nusantara, riset web dengan sitasi, dan menghubungkan konektor REST API.',
+    'Panduan lengkap menggunakan IlhamGPT untuk mengolah file CSV/Excel, membuat & mengedit PDF/Word/Excel, bertanya dalam bahasa daerah Nusantara, dan riset web dengan sitasi.',
   alternates: { canonical: '/panduan' },
 };
 
@@ -20,13 +20,13 @@ const guides = [
   },
   {
     step: '03',
-    heading: 'Menghubungkan Endpoint REST API & Webhook',
-    body: 'Buka menu Konektor Data di sidebar untuk menarik data JSON atau CSV langsung dari API publik, atau kirim ringkasan laporan ke webhook Slack, Discord, maupun otomatisasi internal Anda.',
+    heading: 'Mengunduh Grafik & Dokumen Siap Pakai',
+    body: 'Pada tab Visualisasi di Panel Canvas, pilih jenis grafik (Batang, Garis, Area, atau Donat) lalu unduh dalam format gambar PNG berkualitas tinggi atau vektor SVG yang tampil seragam lengkap dengan judul dan legenda. Pada tab Tabel Data atau Kode & Dokumen, unduh hasil dalam format PDF, Word (.docx), Excel (.xlsx), CSV, atau Markdown.',
   },
   {
     step: '04',
     heading: 'Menyinkronkan Riwayat ke Cloud SQL dengan Akun Google',
-    body: 'Masuk dengan akun Google untuk menyimpan riwayat percakapan, dataset yang telah dianalisis, dan daftar konektor secara persisten di database PostgreSQL.',
+    body: 'Masuk dengan akun Google untuk menyimpan riwayat percakapan dan dataset yang telah dianalisis secara persisten di database PostgreSQL.',
   },
 ];
 
@@ -81,8 +81,7 @@ export default function PanduanPage() {
             Panduan Praktis Memaksimalkan IlhamGPT
           </h1>
           <p className="max-w-2xl text-base leading-relaxed text-slate-600 dark:text-[#9aa0a6]">
-            Langkah singkat memanfaatkan ruang kerja percakapan, analisis dataset, dan konektor
-            eksternal tanpa hambatan.
+            Langkah singkat memanfaatkan ruang kerja percakapan, analisis dataset, pembuatan dokumen, dan AI Coding tanpa hambatan.
           </p>
         </div>
 

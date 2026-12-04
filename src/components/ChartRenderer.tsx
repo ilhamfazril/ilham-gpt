@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { CHART_PALETTE, formatChartNumber } from '@/lib/chart-export';
 import type { ChartKind, ChartSpec } from '@/lib/types';
 
 interface ChartRendererProps {
@@ -9,21 +10,8 @@ interface ChartRendererProps {
   svgId?: string;
 }
 
-const PALETTE = [
-  '#1a73e8',
-  '#0f9d58',
-  '#e37400',
-  '#64748b',
-  '#0284c7',
-  '#475569',
-];
-
-function formatNumber(n: number): string {
-  if (Math.abs(n) >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(1)}M`;
-  if (Math.abs(n) >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}Jt`;
-  if (Math.abs(n) >= 10_000) return `${(n / 1_000).toFixed(1)}rb`;
-  return new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 }).format(n);
-}
+const PALETTE = CHART_PALETTE;
+const formatNumber = formatChartNumber;
 
 export function ChartRenderer({ spec, overrideType, svgId }: ChartRendererProps) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);

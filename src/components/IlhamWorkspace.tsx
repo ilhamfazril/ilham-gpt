@@ -69,7 +69,6 @@ import type {
   ChatMessage,
   ChatMode,
   ChatSource,
-  ConnectorRecord,
   ConversationItem,
   DatasetAnalysis,
   ReasoningDepth,
@@ -79,11 +78,6 @@ import { type AccountSyncMode, GoogleSignInButton } from './GoogleSignInButton';
 
 const CanvasPanel = dynamic(
   () => import('./CanvasPanel').then((mod) => mod.CanvasPanel),
-  { ssr: false }
-);
-
-const ConnectorModal = dynamic(
-  () => import('./ConnectorModal').then((mod) => mod.ConnectorModal),
   { ssr: false }
 );
 
@@ -156,10 +150,6 @@ export function IlhamWorkspace() {
   const [canvasOpen, setCanvasOpen] = useState(false);
   const [activeCanvas, setActiveCanvas] = useState<CanvasArtifact | null>(null);
 
-  const [connectorModalOpen, setConnectorModalOpen] = useState(false);
-  const [connectorTab, setConnectorTab] = useState<'fetch' | 'webhook'>('fetch');
-  const [connectorSummary, setConnectorSummary] = useState('');
-  const [savedConnectors, setSavedConnectors] = useState<ConnectorRecord[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [guestLoaded, setGuestLoaded] = useState(false);
   const [openPopover, setOpenPopover] = useState<'plus' | 'tools' | 'depth' | null>(null);
@@ -388,7 +378,6 @@ export function IlhamWorkspace() {
               setCanvasOpen(false);
               setConversations(loadGuestConversations());
             }
-            setSavedConnectors([]);
             setAccountSyncMode('local');
           }
         });
@@ -1731,40 +1720,6 @@ export function IlhamWorkspace() {
     }
   };
 
-  const handleSaveConnector = async (payload: {
-    name: string;
-    type: 'rest_api' | 'webhook';
-    endpointUrl: string;
-    lastStatus?: string;
-  }) => {
-    if (!user) return;
-    const token = await user.getIdToken();
-    const res = await fetch('/api/connectors', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify(payload),
-    });
-    if (res.ok) {
-      const data = (await res.json()) as { connector: ConnectorRecord };
-      setSavedConnectors((prev) => [data.connector, ...prev]);
-    }
-  };
-
-  const handleDeleteConnector = async (id: number) => {
-    if (!user) return;
-    const token = await user.getIdToken();
-    const res = await fetch(`/api/connectors?id=${id}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (res.ok) {
-      setSavedConnectors((prev) => prev.filter((c) => c.id !== id));
-    }
-  };
-
   const filteredConversations = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return conversations;
@@ -2572,47 +2527,10 @@ export function IlhamWorkspace() {
               artifact={activeCanvas}
               dataset={activeDataset}
               onClose={() => setCanvasOpen(false)}
-              onOpenWebhook={(summary) => {
-                setConnectorTab('webhook');
-                setConnectorSummary(summary);
-                setConnectorModalOpen(true);
-              }}
             />
           </div>
         )}
       </div>
-
-      {/* Data Connector & Webhook Modal */}
-      {connectorModalOpen && (
-        <ConnectorModal
-          open={connectorModalOpen}
-          initialTab={connectorTab}
-          initialSummary={connectorSummary}
-          isSignedIn={Boolean(user)}
-          savedConnectors={savedConnectors}
-          onClose={() => setConnectorModalOpen(false)}
-          onDatasetFetched={(ds) => {
-            setActiveDataset(ds);
-            setMode('analyst');
-            setActiveCanvas(
-              ds.recommendedChart
-                ? {
-                    id: `canvas_${Date.now()}`,
-                    kind: 'chart',
-                    title: ds.name,
-                    chart: ds.recommendedChart,
-                  }
-                : null
-            );
-            setCanvasOpen(true);
-          }}
-          onTextFetched={(name, preview) => {
-            setTextFileContext({ name, content: preview });
-          }}
-          onSaveConnector={handleSaveConnector}
-          onDeleteConnector={handleDeleteConnector}
-        />
-      )}
 
       {/* Confirm Delete Conversation Dialog (Long-press Mobile & Desktop) */}
       {pendingDeleteConv &&

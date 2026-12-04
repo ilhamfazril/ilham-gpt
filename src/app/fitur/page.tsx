@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 export const metadata: Metadata = {
   title: 'Fitur & Kemampuan Unggulan',
   description:
-    'Pelajari kemampuan analisis data CSV/Excel otomatis, Panel Canvas interaktif, penguasaan bahasa daerah Nusantara dan global, serta konektor API di IlhamGPT.',
+    'Pelajari kemampuan analisis data CSV/Excel otomatis, grafik HD di Panel Canvas interaktif, buat & edit dokumen PDF/Word/Excel, dan AI Coding di IlhamGPT.',
   alternates: { canonical: '/fitur' },
 };
 
@@ -12,8 +12,8 @@ const capabilities = [
     index: '01',
     title: 'Analisis Data Canggih & Panel Canvas',
     summary:
-      'Unggah berkas CSV, Excel (.xlsx), atau JSON untuk menghitung statistik deskriptif otomatis (rata-rata, median, nilai minimum/maksimum, deteksi null) dan menghasilkan grafik interaktif di Panel Canvas.',
-    meta: 'CSV, XLSX, JSON · Grafik SVG Interaktif · Ekspor Laporan',
+      'Unggah berkas CSV, Excel (.xlsx), atau JSON untuk menghitung statistik deskriptif otomatis (rata-rata, median, nilai minimum/maksimum, deteksi null) dan menghasilkan grafik interaktif yang dapat diunduh sebagai PNG HD maupun SVG seragam di Panel Canvas.',
+    meta: 'CSV, XLSX, JSON · Grafik PNG HD & SVG · Ekspor Laporan',
   },
   {
     index: '02',

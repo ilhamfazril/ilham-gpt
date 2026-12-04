@@ -5,12 +5,12 @@ import {
   Check,
   Copy,
   Download,
-  Send,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { buildStandaloneChartSvg, renderChartToPngBlob } from '@/lib/chart-export';
 import { buildChartSeries, formatDatasetAsCsv } from '@/lib/data-analyzer';
 import {
   buildDocxBlob,
@@ -25,7 +25,6 @@ interface CanvasPanelProps {
   artifact: CanvasArtifact | null;
   dataset: DatasetAnalysis | null;
   onClose: () => void;
-  onOpenWebhook: (summaryText: string) => void;
 }
 
 type CanvasTab = 'chart' | 'table' | 'code';
@@ -34,7 +33,6 @@ export function CanvasPanel({
   artifact,
   dataset,
   onClose,
-  onOpenWebhook,
 }: CanvasPanelProps) {
   const defaultTab: CanvasTab =
     artifact?.kind === 'code' || artifact?.kind === 'report'
@@ -204,18 +202,24 @@ export function CanvasPanel({
     }
   };
 
-  const handleDownloadSvg = () => {
-    const svgEl = document.getElementById('ilhamgpt-canvas-svg');
-    if (!svgEl) return;
-    const serializer = new XMLSerializer();
-    const source = serializer.serializeToString(svgEl);
-    const blob = new Blob([source], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'ilhamgpt-chart.svg';
-    a.click();
-    URL.revokeObjectURL(url);
+  const handleDownloadChartSvg = () => {
+    if (!activeChart) return;
+    const effectiveKind = chartTypeOverride ?? activeChart.chartType;
+    const { svg } = buildStandaloneChartSvg(activeChart, effectiveKind);
+    const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+    triggerBlobDownload(blob, `${getSafeBaseFilename('ilhamgpt-grafik')}.svg`);
+  };
+
+  const handleDownloadChartPng = async () => {
+    if (!activeChart || exportingFormat) return;
+    setExportingFormat('chart-png');
+    try {
+      const effectiveKind = chartTypeOverride ?? activeChart.chartType;
+      const blob = await renderChartToPngBlob(activeChart, effectiveKind, 3);
+      triggerBlobDownload(blob, `${getSafeBaseFilename('ilhamgpt-grafik')}.png`);
+    } finally {
+      setExportingFormat(null);
+    }
   };
 
   const handleCopyText = async (text: string) => {
@@ -339,20 +343,6 @@ export function CanvasPanel({
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() =>
-              onOpenWebhook(
-                artifact?.summary ||
-                  codeOrReportContent.slice(0, 600) ||
-                  `Ringkasan dataset ${dataset?.name ?? 'IlhamGPT'}`
-              )
-            }
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#3c4043] dark:text-[#c4c7c5] dark:hover:bg-[#282a2c] transition-colors whitespace-nowrap"
-          >
-            <Send className="h-3.5 w-3.5" />
-            <span>Kirim Webhook</span>
-          </button>
-          <button
-            type="button"
             onClick={onClose}
             aria-label="Tutup Panel Canvas"
             className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-[#9aa0a6] dark:hover:bg-[#282a2c] dark:hover:text-[#e3e3e3] transition-colors"
@@ -363,7 +353,7 @@ export function CanvasPanel({
       </div>
 
       {/* Tab Switcher */}
-      <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-2.5 dark:border-[#2e3033]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-2.5 sm:px-5 dark:border-[#2e3033]">
         <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-[#1e1f20]">
           <button
             type="button"
@@ -401,7 +391,7 @@ export function CanvasPanel({
         </div>
 
         {dataset && (
-          <span className="text-xs text-slate-500 tabular-nums dark:text-[#9aa0a6]">
+          <span className="whitespace-nowrap text-xs text-slate-500 tabular-nums dark:text-[#9aa0a6]">
             {dataset.rowCount.toLocaleString('id-ID')} baris · {dataset.columns.length} kolom
           </span>
         )}
@@ -424,7 +414,7 @@ export function CanvasPanel({
                       </p>
                     )}
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     {(['bar', 'line', 'area', 'donut'] as ChartKind[]).map((kind) => {
                       const active = (chartTypeOverride ?? activeChart.chartType) === kind;
                       const label =
@@ -452,12 +442,23 @@ export function CanvasPanel({
                     })}
                     <button
                       type="button"
-                      onClick={handleDownloadSvg}
-                      title="Unduh grafik SVG"
-                      aria-label="Unduh grafik SVG"
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-[#3c4043] dark:text-[#9aa0a6] dark:hover:bg-[#282a2c]"
+                      disabled={exportingFormat !== null}
+                      onClick={handleDownloadChartPng}
+                      title="Unduh grafik PNG berkualitas tinggi"
+                      aria-label="Unduh grafik PNG"
+                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-[#3c4043] dark:text-[#c4c7c5] dark:hover:bg-[#282a2c] whitespace-nowrap"
                     >
                       <Download className="h-3.5 w-3.5" />
+                      <span>{exportingFormat === 'chart-png' ? 'Menyiapkan...' : 'PNG'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDownloadChartSvg}
+                      title="Unduh grafik vektor SVG"
+                      aria-label="Unduh grafik SVG"
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#3c4043] dark:text-[#c4c7c5] dark:hover:bg-[#282a2c] whitespace-nowrap"
+                    >
+                      <span>SVG</span>
                     </button>
                   </div>
                 </div>
