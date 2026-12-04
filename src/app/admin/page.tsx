@@ -4,6 +4,7 @@ import type { User } from 'firebase/auth';
 import {
   Activity,
   ArrowLeft,
+  BookOpen,
   CheckCircle2,
   Eye,
   EyeOff,
@@ -30,6 +31,7 @@ import {
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminChartsSection } from '@/components/AdminChartsSection';
+import { AdminKnowledgeSection } from '@/components/AdminKnowledgeSection';
 import { GoogleSignInButton } from '@/components/GoogleSignInButton';
 import type { AdminChartsData, AdminTimeRange } from '@/lib/admin-analytics';
 
@@ -150,6 +152,8 @@ export default function AdminDashboardPage() {
 
   const [selectedRange, setSelectedRange] = useState<AdminTimeRange>('7d');
   const [liveSyncEnabled, setLiveSyncEnabled] = useState(true);
+  const [activeSection, setActiveSection] = useState<'analytics' | 'brain'>('analytics');
+  const [knowledgeCount, setKnowledgeCount] = useState<number | null>(null);
   const [filterTab, setFilterTab] = useState<AdminFilterTab>('all');
   const [searchTerm, setSearchTerm] = useState('');
 
@@ -739,38 +743,42 @@ export default function AdminDashboardPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setLiveSyncEnabled((v) => !v)}
-                  className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-[#1f1f1f] hover:bg-slate-50 dark:border-[#3c4043] dark:bg-[#1e1f20] dark:text-[#e3e3e3] dark:hover:bg-[#282a2c] whitespace-nowrap"
-                >
-                  {liveSyncEnabled ? (
-                    <>
-                      <Pause className="h-3.5 w-3.5 text-slate-500" />
-                      <span>Jeda Live</span>
-                    </>
-                  ) : (
-                    <>
-                      <Play className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                      <span>Aktifkan Live</span>
-                    </>
-                  )}
-                </button>
+                {activeSection === 'analytics' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setLiveSyncEnabled((v) => !v)}
+                      className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-[#1f1f1f] hover:bg-slate-50 dark:border-[#3c4043] dark:bg-[#1e1f20] dark:text-[#e3e3e3] dark:hover:bg-[#282a2c] whitespace-nowrap"
+                    >
+                      {liveSyncEnabled ? (
+                        <>
+                          <Pause className="h-3.5 w-3.5 text-slate-500" />
+                          <span>Jeda Live</span>
+                        </>
+                      ) : (
+                        <>
+                          <Play className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                          <span>Aktifkan Live</span>
+                        </>
+                      )}
+                    </button>
 
-                <button
-                  type="button"
-                  onClick={() =>
-                    unlockToken &&
-                    fetchOverview(user, unlockToken, selectedRange)
-                  }
-                  disabled={overviewLoading}
-                  className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-[#1f1f1f] hover:bg-slate-50 disabled:opacity-60 dark:border-[#3c4043] dark:bg-[#1e1f20] dark:text-[#e3e3e3] dark:hover:bg-[#282a2c] whitespace-nowrap"
-                >
-                  <RefreshCw
-                    className={`h-3.5 w-3.5 ${overviewLoading || backgroundSyncing ? 'animate-spin' : ''}`}
-                  />
-                  <span>Muat Ulang</span>
-                </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        unlockToken &&
+                        fetchOverview(user, unlockToken, selectedRange)
+                      }
+                      disabled={overviewLoading}
+                      className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-[#1f1f1f] hover:bg-slate-50 disabled:opacity-60 dark:border-[#3c4043] dark:bg-[#1e1f20] dark:text-[#e3e3e3] dark:hover:bg-[#282a2c] whitespace-nowrap"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${overviewLoading || backgroundSyncing ? 'animate-spin' : ''}`}
+                      />
+                      <span>Muat Ulang</span>
+                    </button>
+                  </>
+                )}
 
                 <button
                   type="button"
@@ -786,7 +794,57 @@ export default function AdminDashboardPage() {
               </div>
             </div>
 
-            {overviewError && (
+            {/* Admin Section Switcher: Analitik vs Otak IlhamGPT */}
+            <div
+              role="tablist"
+              aria-label="Bagian Panel Admin"
+              className="inline-flex w-full sm:w-auto items-center gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-[#2e3033] dark:bg-[#1e1f20]"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeSection === 'analytics'}
+                onClick={() => setActiveSection('analytics')}
+                className={`flex flex-1 sm:flex-initial min-h-[38px] items-center justify-center gap-2 rounded-lg px-4 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  activeSection === 'analytics'
+                    ? 'bg-white text-[#1f1f1f] shadow-xs dark:bg-[#131314] dark:text-[#e3e3e3]'
+                    : 'text-slate-600 hover:text-[#1f1f1f] dark:text-[#9aa0a6] dark:hover:text-[#e3e3e3]'
+                }`}
+              >
+                <Activity className="h-3.5 w-3.5" />
+                <span>Analitik & Perangkat</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeSection === 'brain'}
+                onClick={() => setActiveSection('brain')}
+                className={`flex flex-1 sm:flex-initial min-h-[38px] items-center justify-center gap-2 rounded-lg px-4 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  activeSection === 'brain'
+                    ? 'bg-white text-[#1f1f1f] shadow-xs dark:bg-[#131314] dark:text-[#e3e3e3]'
+                    : 'text-slate-600 hover:text-[#1f1f1f] dark:text-[#9aa0a6] dark:hover:text-[#e3e3e3]'
+                }`}
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                <span>
+                  Otak IlhamGPT{knowledgeCount !== null ? ` (${knowledgeCount})` : ''}
+                </span>
+              </button>
+            </div>
+
+            <AdminKnowledgeSection
+              user={user}
+              unlockToken={unlockToken}
+              visible={activeSection === 'brain'}
+              onCountChange={setKnowledgeCount}
+              onUnauthorized={() => {
+                setUnlockToken(null);
+                setOverview(null);
+              }}
+            />
+
+            {activeSection === 'analytics' && overviewError && (
               <div
                 role="alert"
                 className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300"
@@ -795,13 +853,13 @@ export default function AdminDashboardPage() {
               </div>
             )}
 
-            {overview && !overview.databaseConfigured && (
+            {activeSection === 'analytics' && overview && !overview.databaseConfigured && (
               <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-200">
                 Database PostgreSQL belum tersambung di lingkungan ini. Hubungkan variabel <span className="font-mono font-medium">DATABASE_URL</span> di Vercel agar riwayat pengunjung, grafik waktu, dan akun Google tersimpan permanen.
               </div>
             )}
 
-            {overviewLoading && !overview ? (
+            {activeSection === 'analytics' && overviewLoading && !overview ? (
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
                 {[0, 1, 2, 3, 4].map((idx) => (
                   <div
@@ -810,7 +868,7 @@ export default function AdminDashboardPage() {
                   />
                 ))}
               </div>
-            ) : overview ? (
+            ) : activeSection === 'analytics' && overview ? (
               <>
                 {/* 5 KPI Summary Strip (All-Time / Keseluruhan) */}
                 <section aria-label="Ringkasan statistik keseluruhan">

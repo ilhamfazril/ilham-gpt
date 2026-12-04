@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isDatabaseConfigured } from '@/db';
+import { listKnowledgeEntries } from '@/db/repository';
 import { parseCanvasFromMarkdown } from '@/lib/canvas-parser';
 import {
   buildIlhamSystemInstruction,
@@ -10,6 +12,11 @@ import {
   resolveThinkingLevelForModel,
   selectModelChain,
 } from '@/lib/gemini';
+import {
+  formatKnowledgeContextForPrompt,
+  getFallbackDefaultKnowledgeEntries,
+  matchKnowledgeEntries,
+} from '@/lib/knowledge-brain';
 import type { ChatMode, ChatSource, ReasoningDepth } from '@/lib/types';
 import { runServerWebResearch, type WebSearchHit } from '@/lib/web-search';
 
@@ -120,11 +127,24 @@ export async function POST(req: NextRequest) {
       [...rawMessages].reverse().find((m) => m.role === 'user')?.content ?? '';
     const effectiveWebQuery = resolveEffectiveWebQuery(rawMessages) || lastUserPrompt;
 
-    const { useWebSearch, useUrlContext } = detectPromptCapabilities(
+    const { useWebSearch: detectedWebSearch, useUrlContext } = detectPromptCapabilities(
       mode,
       effectiveWebQuery,
       Boolean(body.webSearch)
     );
+
+    const activeKnowledge = isDatabaseConfigured()
+      ? await listKnowledgeEntries({ activeOnly: true }).catch(() =>
+          getFallbackDefaultKnowledgeEntries()
+        )
+      : getFallbackDefaultKnowledgeEntries();
+
+    const knowledgeMatch = matchKnowledgeEntries(effectiveWebQuery, activeKnowledge, {
+      mode,
+      explicitWebSearch: Boolean(body.webSearch),
+    });
+    const knowledgeContext = formatKnowledgeContextForPrompt(knowledgeMatch.matchedEntries);
+    const useWebSearch = knowledgeMatch.shouldSkipWebSearch ? false : detectedWebSearch;
 
     const buildContents = (extraContext = '') =>
       rawMessages.slice(-16).map((msg, idx, arr) => {
@@ -139,7 +159,7 @@ export async function POST(req: NextRequest) {
             : msg.content;
 
         if (isLastUser) {
-          const prefixes = [datasetContext, extraContext].filter(Boolean);
+          const prefixes = [knowledgeContext, datasetContext, extraContext].filter(Boolean);
           parts.push({
             text:
               prefixes.length > 0
@@ -353,6 +373,9 @@ export async function POST(req: NextRequest) {
       async start(controller) {
         let fullText = '';
         const sourceMap = new Map<string, ChatSource>();
+        if (knowledgeMatch.officialSource) {
+          sourceMap.set(knowledgeMatch.officialSource.uri, knowledgeMatch.officialSource);
+        }
         for (const src of fallbackSources) {
           sourceMap.set(src.uri, src);
         }

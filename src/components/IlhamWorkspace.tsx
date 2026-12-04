@@ -1891,7 +1891,7 @@ export function IlhamWorkspace() {
           <span>{isDark ? 'Mode Terang' : 'Mode Gelap'}</span>
         </button>
 
-        <div className="flex items-center gap-3 px-2.5 pt-2 text-xs text-slate-500 dark:text-[#9aa0a6]">
+        <div className="flex items-center gap-2.5 px-2.5 pt-2 text-xs text-slate-500 dark:text-[#9aa0a6]">
           <a href="/fitur" className="hover:underline">
             Fitur
           </a>
@@ -1899,6 +1899,13 @@ export function IlhamWorkspace() {
           <a href="/panduan" className="hover:underline">
             Panduan
           </a>
+          <span aria-hidden="true">·</span>
+          <a href="/tentang" className="hover:underline">
+            Tentang
+          </a>
+          <span className="ml-auto font-mono text-[11px] tabular-nums opacity-80">
+            v1.0
+          </span>
         </div>
       </div>
     </div>

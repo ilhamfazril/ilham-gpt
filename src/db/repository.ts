@@ -9,6 +9,12 @@ import {
   buildCountryTimezoneLocation,
   isBotUserAgent,
 } from '../lib/device-parser.ts';
+import {
+  getDefaultKnowledgeSeeds,
+  normalizeKnowledgeCategory,
+  type KnowledgeEntryRecord,
+  type KnowledgeInputPayload,
+} from '../lib/knowledge-brain.ts';
 import { ensureDatabaseSchema, getDb } from './index.ts';
 import {
   activityEvents,
@@ -17,6 +23,7 @@ import {
   conversations,
   datasets,
   deviceSessions,
+  knowledgeEntries,
   messages,
   users,
 } from './schema.ts';
@@ -669,5 +676,146 @@ export async function getAdminDeviceAnalytics(options?: {
     accounts,
   };
 }
+
+function serializeKnowledgeRow(
+  row: typeof knowledgeEntries.$inferSelect
+): KnowledgeEntryRecord {
+  return {
+    id: row.id,
+    title: row.title,
+    keywords: row.keywords,
+    content: row.content,
+    category: normalizeKnowledgeCategory(row.category),
+    isActive: row.isActive,
+    isCore: row.isCore,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+async function ensureDefaultKnowledgeSeeded(): Promise<void> {
+  const db = getDb();
+  const [seededFlag] = await db
+    .select()
+    .from(adminSettings)
+    .where(eq(adminSettings.key, 'knowledge_seeded_v1'));
+
+  if (seededFlag) {
+    return;
+  }
+
+  const [{ value: existingCount }] = await db
+    .select({ value: sql<number>`count(*)::int` })
+    .from(knowledgeEntries);
+
+  if (existingCount === 0) {
+    const seeds = getDefaultKnowledgeSeeds();
+    if (seeds.length > 0) {
+      await db.insert(knowledgeEntries).values(
+        seeds.map((s) => ({
+          title: s.title,
+          keywords: s.keywords,
+          content: s.content,
+          category: s.category,
+          isActive: s.isActive,
+          isCore: s.isCore,
+        }))
+      );
+    }
+  }
+
+  await db
+    .insert(adminSettings)
+    .values({
+      key: 'knowledge_seeded_v1',
+      value: '1',
+    })
+    .onConflictDoUpdate({
+      target: adminSettings.key,
+      set: {
+        value: '1',
+        updatedAt: new Date(),
+      },
+    });
+}
+
+export async function listKnowledgeEntries(options?: {
+  activeOnly?: boolean;
+}): Promise<KnowledgeEntryRecord[]> {
+  await ensureDatabaseSchema();
+  await ensureDefaultKnowledgeSeeded();
+
+  const db = getDb();
+  const rows = options?.activeOnly
+    ? await db
+        .select()
+        .from(knowledgeEntries)
+        .where(eq(knowledgeEntries.isActive, true))
+        .orderBy(desc(knowledgeEntries.isCore), desc(knowledgeEntries.updatedAt), desc(knowledgeEntries.id))
+    : await db
+        .select()
+        .from(knowledgeEntries)
+        .orderBy(desc(knowledgeEntries.isCore), desc(knowledgeEntries.updatedAt), desc(knowledgeEntries.id));
+
+  return rows.map(serializeKnowledgeRow);
+}
+
+export async function createKnowledgeEntry(
+  input: KnowledgeInputPayload
+): Promise<KnowledgeEntryRecord> {
+  await ensureDatabaseSchema();
+  await ensureDefaultKnowledgeSeeded();
+
+  const [created] = await getDb()
+    .insert(knowledgeEntries)
+    .values({
+      title: input.title,
+      keywords: input.keywords,
+      content: input.content,
+      category: input.category,
+      isActive: input.isActive,
+      isCore: input.isCore,
+    })
+    .returning();
+
+  return serializeKnowledgeRow(created);
+}
+
+export async function updateKnowledgeEntry(
+  id: number,
+  input: Partial<KnowledgeInputPayload>
+): Promise<KnowledgeEntryRecord | null> {
+  await ensureDatabaseSchema();
+
+  const updateSet: Partial<typeof knowledgeEntries.$inferInsert> = {
+    updatedAt: new Date(),
+  };
+  if (typeof input.title === 'string') updateSet.title = input.title;
+  if (typeof input.keywords === 'string') updateSet.keywords = input.keywords;
+  if (typeof input.content === 'string') updateSet.content = input.content;
+  if (typeof input.category === 'string') {
+    updateSet.category = normalizeKnowledgeCategory(input.category);
+  }
+  if (typeof input.isActive === 'boolean') updateSet.isActive = input.isActive;
+  if (typeof input.isCore === 'boolean') updateSet.isCore = input.isCore;
+
+  const [updated] = await getDb()
+    .update(knowledgeEntries)
+    .set(updateSet)
+    .where(eq(knowledgeEntries.id, id))
+    .returning();
+
+  return updated ? serializeKnowledgeRow(updated) : null;
+}
+
+export async function deleteKnowledgeEntry(id: number): Promise<boolean> {
+  await ensureDatabaseSchema();
+  const deleted = await getDb()
+    .delete(knowledgeEntries)
+    .where(eq(knowledgeEntries.id, id))
+    .returning();
+  return deleted.length > 0;
+}
+
 
 

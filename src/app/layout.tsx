@@ -75,6 +75,13 @@ const jsonLdData = {
   '@context': 'https://schema.org',
   '@type': 'WebApplication',
   name: 'IlhamGPT',
+  softwareVersion: '1.0',
+  datePublished: '2026-12-06',
+  author: {
+    '@type': 'Person',
+    name: 'Ilham Fazril',
+    url: 'https://www.ilhamfazril.my.id/',
+  },
   applicationCategory: 'BusinessApplication',
   operatingSystem: 'All',
   inLanguage: ['id', 'en', 'jv', 'su'],

@@ -1,5 +1,5 @@
 import { relations } from 'drizzle-orm';
-import { integer, pgTable, serial, text, timestamp } from 'drizzle-orm/pg-core';
+import { boolean, integer, pgTable, serial, text, timestamp } from 'drizzle-orm/pg-core';
 
 export const users = pgTable('users', {
   id: serial('id').primaryKey(),
@@ -93,6 +93,18 @@ export const adminSettings = pgTable('admin_settings', {
   id: serial('id').primaryKey(),
   key: text('key').notNull().unique(),
   value: text('value').notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const knowledgeEntries = pgTable('knowledge_entries', {
+  id: serial('id').primaryKey(),
+  title: text('title').notNull(),
+  keywords: text('keywords').notNull().default(''),
+  content: text('content').notNull(),
+  category: text('category').notNull().default('umum'),
+  isActive: boolean('is_active').notNull().default(true),
+  isCore: boolean('is_core').notNull().default(false),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 

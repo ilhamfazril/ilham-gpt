@@ -8,10 +8,12 @@ import {
   Loader2,
   Pencil,
   RotateCcw,
+  ShieldCheck,
   Sparkles,
   Square,
   Volume2,
 } from 'lucide-react';
+import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { prepareTextForTts } from '@/lib/audio-utils';
 import type { CanvasArtifact, ChatMessage, ChatMode } from '@/lib/types';
@@ -381,19 +383,32 @@ export function ChatMessageList({
                   <span className="font-medium text-slate-700 dark:text-[#c4c7c5]">
                     Sumber:{' '}
                   </span>
-                  {msg.sources.map((src, idx) => (
-                    <span key={src.uri}>
-                      {idx > 0 && <span aria-hidden="true"> · </span>}
-                      <a
-                        href={src.uri}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="underline underline-offset-2 hover:text-[#1a73e8] dark:hover:text-[#8ab4f8]"
-                      >
-                        {src.title}
-                      </a>
-                    </span>
-                  ))}
+                  {msg.sources.map((src, idx) => {
+                    const isInternalOfficial = src.uri.startsWith('/');
+                    return (
+                      <span key={src.uri}>
+                        {idx > 0 && <span aria-hidden="true"> · </span>}
+                        {isInternalOfficial ? (
+                          <Link
+                            href={src.uri}
+                            className="inline-flex items-center gap-1 font-medium text-[#1a73e8] underline underline-offset-2 hover:text-[#1557b0] dark:text-[#8ab4f8] dark:hover:text-[#aecbfa]"
+                          >
+                            <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                            <span>{src.title}</span>
+                          </Link>
+                        ) : (
+                          <a
+                            href={src.uri}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="underline underline-offset-2 hover:text-[#1a73e8] dark:hover:text-[#8ab4f8]"
+                          >
+                            {src.title}
+                          </a>
+                        )}
+                      </span>
+                    );
+                  })}
                 </div>
               )}
 

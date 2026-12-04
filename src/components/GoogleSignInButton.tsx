@@ -248,13 +248,17 @@ export function GoogleSignInButton({
                 )}
 
                 <div className="mt-2.5 flex items-center justify-center gap-2 text-[11px] text-slate-500 dark:text-[#9aa0a6]">
-                  <a href="/fitur" className="hover:underline">
+                  <Link href="/fitur" onClick={() => setMenuOpen(false)} className="hover:underline">
                     Fitur
-                  </a>
+                  </Link>
                   <span aria-hidden="true">·</span>
-                  <a href="/panduan" className="hover:underline">
+                  <Link href="/panduan" onClick={() => setMenuOpen(false)} className="hover:underline">
                     Panduan
-                  </a>
+                  </Link>
+                  <span aria-hidden="true">·</span>
+                  <Link href="/tentang" onClick={() => setMenuOpen(false)} className="hover:underline">
+                    Tentang
+                  </Link>
                 </div>
               </div>
             </div>,

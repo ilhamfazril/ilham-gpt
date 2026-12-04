@@ -134,6 +134,18 @@ export async function ensureDatabaseSchema(): Promise<void> {
           "updated_at" timestamp DEFAULT now() NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS "knowledge_entries" (
+          "id" serial PRIMARY KEY NOT NULL,
+          "title" text NOT NULL,
+          "keywords" text DEFAULT '' NOT NULL,
+          "content" text NOT NULL,
+          "category" text DEFAULT 'umum' NOT NULL,
+          "is_active" boolean DEFAULT true NOT NULL,
+          "is_core" boolean DEFAULT false NOT NULL,
+          "created_at" timestamp DEFAULT now() NOT NULL,
+          "updated_at" timestamp DEFAULT now() NOT NULL
+        );
+
         CREATE INDEX IF NOT EXISTS "idx_conversations_user_updated"
           ON "conversations" ("user_id", "updated_at" DESC);
         CREATE INDEX IF NOT EXISTS "idx_messages_conversation"
@@ -146,6 +158,8 @@ export async function ensureDatabaseSchema(): Promise<void> {
           ON "activity_events" ("created_at" DESC);
         CREATE INDEX IF NOT EXISTS "idx_activity_events_type_created"
           ON "activity_events" ("event_type", "created_at" DESC);
+        CREATE INDEX IF NOT EXISTS "idx_knowledge_entries_active"
+          ON "knowledge_entries" ("is_active", "is_core" DESC, "updated_at" DESC);
       `);
     })().catch((err) => {
       global._schemaReadyPromise = undefined;
