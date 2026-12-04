@@ -20,9 +20,33 @@ declare global {
   var _ilhamAdminPinAttempts: Map<string, { count: number; resetAt: number }> | undefined;
 }
 
+export function deriveSessionSecretFromEnv(
+  env: Record<string, string | undefined> = process.env
+): string | null {
+  const explicitSecret = env.ADMIN_SESSION_SECRET?.trim();
+  if (explicitSecret) {
+    return explicitSecret;
+  }
+
+  const privateMaterials = [
+    env.ADMIN_PIN?.trim() || '',
+    env.DATABASE_URL?.trim() || '',
+    env.GEMINI_API_KEY?.trim() || '',
+    env.GEMINI_API_KEYS?.trim() || '',
+  ].filter(Boolean);
+
+  if (privateMaterials.length > 0) {
+    return createHmac('sha256', 'ilhamgpt-admin-unlock-v1')
+      .update(privateMaterials.join('|'), 'utf8')
+      .digest('hex');
+  }
+
+  return null;
+}
+
 function getSessionSecret(): string {
-  const configured = process.env.ADMIN_SESSION_SECRET?.trim();
-  if (configured) return configured;
+  const derived = deriveSessionSecretFromEnv(process.env);
+  if (derived) return derived;
   if (!global._ilhamAdminSessionSecret) {
     global._ilhamAdminSessionSecret = randomBytes(32).toString('hex');
   }

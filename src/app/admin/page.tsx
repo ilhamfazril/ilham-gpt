@@ -158,6 +158,15 @@ export default function AdminDashboardPage() {
   const [searchTerm, setSearchTerm] = useState('');
 
   const inFlightRef = useRef(false);
+  const activeUidRef = useRef<string | null>(null);
+
+  const handleUnauthorized = useCallback((reason?: string) => {
+    setUnlockToken(null);
+    setOverview(null);
+    if (reason) {
+      setPinError(reason);
+    }
+  }, []);
 
   useEffect(() => {
     setIsDark(document.documentElement.classList.contains('dark'));
@@ -192,24 +201,33 @@ export default function AdminDashboardPage() {
       }
 
       try {
-        const idToken = await firebaseUser.getIdToken();
+        let idToken = await firebaseUser.getIdToken();
         const tzOffset = new Date().getTimezoneOffset();
-        const res = await fetch(
-          `/api/admin/overview?range=${encodeURIComponent(rangeToLoad)}&tzOffset=${encodeURIComponent(String(tzOffset))}`,
-          {
+        const url = `/api/admin/overview?range=${encodeURIComponent(rangeToLoad)}&tzOffset=${encodeURIComponent(String(tzOffset))}`;
+
+        let res = await fetch(url, {
+          headers: {
+            Authorization: `Bearer ${idToken}`,
+            'X-Admin-Unlock': activeUnlockToken,
+          },
+          cache: 'no-store',
+        });
+
+        if (res.status === 401) {
+          idToken = await firebaseUser.getIdToken(true);
+          res = await fetch(url, {
             headers: {
               Authorization: `Bearer ${idToken}`,
               'X-Admin-Unlock': activeUnlockToken,
             },
             cache: 'no-store',
-          }
-        );
+          });
+        }
 
         const data = (await res.json()) as AdminOverviewResponse & { error?: string };
         if (!res.ok) {
           if (res.status === 401 || res.status === 403) {
-            setUnlockToken(null);
-            setOverview(null);
+            handleUnauthorized(data.error);
           }
           if (!options?.silent) {
             setOverviewError(data.error || 'Gagal memuat data Panel Admin.');
@@ -228,7 +246,7 @@ export default function AdminDashboardPage() {
         setBackgroundSyncing(false);
       }
     },
-    []
+    [handleUnauthorized]
   );
 
   // Real-time 5-second auto-sync while Panel Admin is unlocked and visible
@@ -320,14 +338,20 @@ export default function AdminDashboardPage() {
 
         unsub = onAuthStateChanged(client.auth, (firebaseUser) => {
           if (!active) return;
+          const nextUid = firebaseUser?.uid ?? null;
+          const accountChanged = activeUidRef.current !== nextUid;
+          activeUidRef.current = nextUid;
           setUser(firebaseUser);
           setAuthReady(true);
-          setUnlockToken(null);
-          setOverview(null);
-          setPinInput('');
-          setConfirmPinInput('');
-          setPinError(null);
-          void verifyAdminSession(firebaseUser);
+
+          if (accountChanged) {
+            setUnlockToken(null);
+            setOverview(null);
+            setPinInput('');
+            setConfirmPinInput('');
+            setPinError(null);
+            void verifyAdminSession(firebaseUser);
+          }
         });
       } catch {
         if (active) setAuthReady(true);
@@ -838,10 +862,7 @@ export default function AdminDashboardPage() {
               unlockToken={unlockToken}
               visible={activeSection === 'brain'}
               onCountChange={setKnowledgeCount}
-              onUnauthorized={() => {
-                setUnlockToken(null);
-                setOverview(null);
-              }}
+              onUnauthorized={handleUnauthorized}
             />
 
             {activeSection === 'analytics' && overviewError && (

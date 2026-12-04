@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   checkPinRateLimit,
   clearFailedPinAttempts,
+  deriveSessionSecretFromEnv,
   hashAdminPin,
   isAdminIdentity,
   issueAdminUnlockToken,
@@ -118,4 +119,30 @@ test('checkPinRateLimit locks out after 5 failed attempts and clears on success'
 
   clearFailedPinAttempts(key);
   assert.equal(checkPinRateLimit(key, now + 5000).allowed, true);
+});
+
+test('deriveSessionSecretFromEnv produces identical signing secret across serverless instances when private env vars are configured', () => {
+  const secretInstanceA = deriveSessionSecretFromEnv({
+    ADMIN_PIN: 'pin-rahasia-ilham',
+    DATABASE_URL: 'postgres://user:pass@host/db',
+  });
+  const secretInstanceB = deriveSessionSecretFromEnv({
+    ADMIN_PIN: 'pin-rahasia-ilham',
+    DATABASE_URL: 'postgres://user:pass@host/db',
+  });
+
+  assert.ok(secretInstanceA);
+  assert.equal(secretInstanceA, secretInstanceB);
+
+  const token = issueAdminUnlockToken('uid_admin', 'ilhamfazril042@gmail.com', {
+    secret: secretInstanceA!,
+  });
+  assert.equal(
+    verifyAdminUnlockToken(token, 'uid_admin', 'ilhamfazril042@gmail.com', {
+      secret: secretInstanceB!,
+    }),
+    true
+  );
+
+  assert.equal(deriveSessionSecretFromEnv({}), null);
 });

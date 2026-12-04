@@ -13,7 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   KnowledgeCategory,
   KnowledgeEntryRecord,
@@ -24,7 +24,7 @@ interface AdminKnowledgeSectionProps {
   unlockToken: string;
   visible: boolean;
   onCountChange?: (count: number) => void;
-  onUnauthorized?: () => void;
+  onUnauthorized?: (reason?: string) => void;
 }
 
 type StatusFilter = 'all' | 'active' | 'inactive';
@@ -78,18 +78,34 @@ export function AdminKnowledgeSection({
   const [busyRowId, setBusyRowId] = useState<number | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
 
+  const onCountChangeRef = useRef(onCountChange);
+  const onUnauthorizedRef = useRef(onUnauthorized);
+  onCountChangeRef.current = onCountChange;
+  onUnauthorizedRef.current = onUnauthorized;
+
   const fetchEntries = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const idToken = await user.getIdToken();
-      const res = await fetch('/api/admin/knowledge', {
+      let idToken = await user.getIdToken();
+      let res = await fetch('/api/admin/knowledge', {
         headers: {
           Authorization: `Bearer ${idToken}`,
           'X-Admin-Unlock': unlockToken,
         },
         cache: 'no-store',
       });
+
+      if (res.status === 401) {
+        idToken = await user.getIdToken(true);
+        res = await fetch('/api/admin/knowledge', {
+          headers: {
+            Authorization: `Bearer ${idToken}`,
+            'X-Admin-Unlock': unlockToken,
+          },
+          cache: 'no-store',
+        });
+      }
 
       const data = (await res.json()) as {
         databaseConfigured?: boolean;
@@ -99,7 +115,7 @@ export function AdminKnowledgeSection({
 
       if (!res.ok) {
         if (res.status === 401 || res.status === 403) {
-          onUnauthorized?.();
+          onUnauthorizedRef.current?.(data.error);
           return;
         }
         setError(data.error || 'Gagal memuat kamus Otak IlhamGPT.');
@@ -109,13 +125,13 @@ export function AdminKnowledgeSection({
       const list = Array.isArray(data.entries) ? data.entries : [];
       setEntries(list);
       setDatabaseConfigured(data.databaseConfigured !== false);
-      onCountChange?.(list.length);
+      onCountChangeRef.current?.(list.length);
     } catch {
       setError('Tidak dapat terhubung ke server untuk memuat Otak IlhamGPT.');
     } finally {
       setLoading(false);
     }
-  }, [user, unlockToken, onCountChange, onUnauthorized]);
+  }, [user, unlockToken]);
 
   useEffect(() => {
     void fetchEntries();
@@ -202,7 +218,7 @@ export function AdminKnowledgeSection({
 
       if (!res.ok || !data.entry) {
         if (res.status === 401 || res.status === 403) {
-          onUnauthorized?.();
+          onUnauthorizedRef.current?.(data.error);
           return;
         }
         setFormError(data.error || 'Gagal menyimpan pengetahuan.');
@@ -215,7 +231,7 @@ export function AdminKnowledgeSection({
           editingId !== null
             ? prev.map((item) => (item.id === editingId ? savedEntry : item))
             : [savedEntry, ...prev];
-        onCountChange?.(next.length);
+        onCountChangeRef.current?.(next.length);
         return next;
       });
       setNotice(
@@ -255,7 +271,7 @@ export function AdminKnowledgeSection({
 
       if (!res.ok || !data.entry) {
         if (res.status === 401 || res.status === 403) {
-          onUnauthorized?.();
+          onUnauthorizedRef.current?.(data.error);
           return;
         }
         setError(data.error || 'Gagal mengubah status entri.');
@@ -296,7 +312,7 @@ export function AdminKnowledgeSection({
       const data = (await res.json()) as { deleted?: boolean; error?: string };
       if (!res.ok) {
         if (res.status === 401 || res.status === 403) {
-          onUnauthorized?.();
+          onUnauthorizedRef.current?.(data.error);
           return;
         }
         setError(data.error || 'Gagal menghapus entri.');
@@ -305,7 +321,7 @@ export function AdminKnowledgeSection({
 
       setEntries((prev) => {
         const next = prev.filter((item) => item.id !== id);
-        onCountChange?.(next.length);
+        onCountChangeRef.current?.(next.length);
         return next;
       });
       setConfirmDeleteId(null);
