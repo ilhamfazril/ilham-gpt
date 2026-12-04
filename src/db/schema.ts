@@ -73,10 +73,20 @@ export const deviceSessions = pgTable('device_sessions', {
   userAgent: text('user_agent'),
   city: text('city'),
   country: text('country'),
+  timezone: text('timezone'),
   visitCount: integer('visit_count').notNull().default(1),
   messageCount: integer('message_count').notNull().default(0),
   firstSeenAt: timestamp('first_seen_at').defaultNow().notNull(),
   lastSeenAt: timestamp('last_seen_at').defaultNow().notNull(),
+});
+
+export const activityEvents = pgTable('activity_events', {
+  id: serial('id').primaryKey(),
+  deviceId: text('device_id'),
+  userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+  eventType: text('event_type').notNull(),
+  deviceType: text('device_type'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
 export const adminSettings = pgTable('admin_settings', {

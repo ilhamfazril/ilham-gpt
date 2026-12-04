@@ -7,10 +7,84 @@ export interface ParsedDeviceSummary {
   deviceLabel: string;
 }
 
+const BOT_UA_PATTERN =
+  /(bot\b|crawler|spider|slurp|headlesschrome|playwright|puppeteer|phantomjs|selenium|webdriver|lighthouse|pagespeed|pingdom|uptimerobot|vercel-screenshot|vercel|google-inspectiontool|facebookexternalhit|twitterbot|whatsapp|telegrambot|discordbot|slackbot|linkedinbot|curl\/|wget\/|python-requests|axios\/|node-fetch|go-http-client|java\/|ahrefs|semrush|mj12bot|bytespider|gptbot|claudebot|bingpreview)/i;
+
+const INDONESIA_WIB_ZONES = new Set(['Asia/Jakarta', 'Asia/Pontianak']);
+const INDONESIA_WITA_ZONES = new Set(['Asia/Makassar', 'Asia/Ujung_Pandang']);
+const INDONESIA_WIT_ZONES = new Set(['Asia/Jayapura']);
+
 export function isValidDeviceId(value: unknown): value is string {
   if (typeof value !== 'string') return false;
   const trimmed = value.trim();
   return /^[a-zA-Z0-9_-]{8,64}$/.test(trimmed);
+}
+
+export function isBotUserAgent(
+  userAgentRaw: string | null | undefined,
+  isAutomatedFlag?: boolean
+): boolean {
+  if (isAutomatedFlag === true) return true;
+  const ua = (userAgentRaw || '').trim();
+  if (!ua) return true;
+  return BOT_UA_PATTERN.test(ua);
+}
+
+export function sanitizeTimezoneName(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 64) return null;
+  if (!/^[a-zA-Z0-9_/+.-]+$/.test(trimmed)) return null;
+  return trimmed;
+}
+
+export function formatTimezoneLabel(ianaTz: string | null | undefined): string | null {
+  if (!ianaTz) return null;
+  const trimmed = ianaTz.trim();
+  if (!trimmed) return null;
+  if (INDONESIA_WIB_ZONES.has(trimmed)) return 'WIB';
+  if (INDONESIA_WITA_ZONES.has(trimmed)) return 'WITA';
+  if (INDONESIA_WIT_ZONES.has(trimmed)) return 'WIT';
+
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: trimmed,
+      timeZoneName: 'shortOffset',
+    }).formatToParts(new Date());
+    const tzPart = parts.find((p) => p.type === 'timeZoneName')?.value;
+    if (tzPart) {
+      return tzPart.replace('GMT', 'UTC');
+    }
+  } catch {
+    // Ignore invalid timezone string
+  }
+  return trimmed.split('/').pop()?.replace(/_/g, ' ') || trimmed;
+}
+
+export function formatCountryLabel(countryCode: string | null | undefined): string | null {
+  if (!countryCode) return null;
+  const code = countryCode.trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(code)) return null;
+
+  try {
+    const displayNames = new Intl.DisplayNames(['id'], { type: 'region' });
+    return displayNames.of(code) || code;
+  } catch {
+    return code;
+  }
+}
+
+export function buildCountryTimezoneLocation(
+  countryCode: string | null | undefined,
+  ianaTz: string | null | undefined
+): string {
+  const country = formatCountryLabel(countryCode);
+  const tz = formatTimezoneLabel(ianaTz);
+
+  if (country && tz) return `${country} · ${tz}`;
+  if (country) return country;
+  if (tz) return tz;
+  return 'Tidak diketahui';
 }
 
 export function normalizeScreenCategory(

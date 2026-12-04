@@ -3,9 +3,11 @@ import { isDatabaseConfigured } from '@/db';
 import { upsertDeviceActivity } from '@/db/repository';
 import { authenticateRequest } from '@/lib/auth-server';
 import {
+  isBotUserAgent,
   isValidDeviceId,
   parseUserAgentSummary,
   sanitizeGeoLabel,
+  sanitizeTimezoneName,
 } from '@/lib/device-parser';
 
 declare global {
@@ -32,6 +34,8 @@ export async function POST(req: NextRequest) {
     deviceId?: unknown;
     eventType?: unknown;
     screenWidth?: unknown;
+    timezone?: unknown;
+    isAutomated?: unknown;
   };
 
   try {
@@ -39,6 +43,8 @@ export async function POST(req: NextRequest) {
       deviceId?: unknown;
       eventType?: unknown;
       screenWidth?: unknown;
+      timezone?: unknown;
+      isAutomated?: unknown;
     };
   } catch {
     return NextResponse.json({ error: 'Format payload tidak valid.' }, { status: 400 });
@@ -46,6 +52,11 @@ export async function POST(req: NextRequest) {
 
   if (!isValidDeviceId(body.deviceId)) {
     return NextResponse.json({ error: 'Device ID tidak valid.' }, { status: 400 });
+  }
+
+  const userAgent = req.headers.get('user-agent');
+  if (isBotUserAgent(userAgent, body.isAutomated === true)) {
+    return NextResponse.json({ tracked: false, reason: 'bot_filtered' });
   }
 
   const eventType: 'visit' | 'message' = body.eventType === 'message' ? 'message' : 'visit';
@@ -65,10 +76,9 @@ export async function POST(req: NextRequest) {
 
   try {
     const auth = await authenticateRequest(req).catch(() => null);
-    const userAgent = req.headers.get('user-agent');
     const summary = parseUserAgentSummary(userAgent, screenWidth);
-    const city = sanitizeGeoLabel(req.headers.get('x-vercel-ip-city'));
     const country = sanitizeGeoLabel(req.headers.get('x-vercel-ip-country'), 16);
+    const timezone = sanitizeTimezoneName(body.timezone);
 
     await upsertDeviceActivity({
       deviceId: body.deviceId.trim(),
@@ -78,8 +88,8 @@ export async function POST(req: NextRequest) {
       browserName: summary.browserName,
       deviceLabel: summary.deviceLabel,
       userAgent,
-      city,
       country,
+      timezone,
       eventType,
     });
 

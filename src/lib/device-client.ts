@@ -35,6 +35,14 @@ export function getOrCreateClientDeviceId(): string {
   return inMemoryDeviceId;
 }
 
+function resolveClientTimezone(): string | null {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function trackDeviceEvent(
   eventType: 'visit' | 'message',
   getIdToken?: (() => Promise<string | null>) | null
@@ -59,6 +67,8 @@ export async function trackDeviceEvent(
         deviceId,
         eventType,
         screenWidth: window.innerWidth,
+        timezone: resolveClientTimezone(),
+        isAutomated: typeof navigator !== 'undefined' && navigator.webdriver === true,
       }),
       keepalive: true,
     });

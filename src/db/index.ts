@@ -110,10 +110,21 @@ export async function ensureDatabaseSchema(): Promise<void> {
           "user_agent" text,
           "city" text,
           "country" text,
+          "timezone" text,
           "visit_count" integer DEFAULT 1 NOT NULL,
           "message_count" integer DEFAULT 0 NOT NULL,
           "first_seen_at" timestamp DEFAULT now() NOT NULL,
           "last_seen_at" timestamp DEFAULT now() NOT NULL
+        );
+        ALTER TABLE "device_sessions" ADD COLUMN IF NOT EXISTS "timezone" text;
+
+        CREATE TABLE IF NOT EXISTS "activity_events" (
+          "id" serial PRIMARY KEY NOT NULL,
+          "device_id" text,
+          "user_id" integer REFERENCES "users"("id") ON DELETE SET NULL,
+          "event_type" text NOT NULL,
+          "device_type" text,
+          "created_at" timestamp DEFAULT now() NOT NULL
         );
 
         CREATE TABLE IF NOT EXISTS "admin_settings" (
@@ -131,6 +142,10 @@ export async function ensureDatabaseSchema(): Promise<void> {
           ON "device_sessions" ("last_seen_at" DESC);
         CREATE INDEX IF NOT EXISTS "idx_device_sessions_user"
           ON "device_sessions" ("user_id");
+        CREATE INDEX IF NOT EXISTS "idx_activity_events_created"
+          ON "activity_events" ("created_at" DESC);
+        CREATE INDEX IF NOT EXISTS "idx_activity_events_type_created"
+          ON "activity_events" ("event_type", "created_at" DESC);
       `);
     })().catch((err) => {
       global._schemaReadyPromise = undefined;

@@ -1,6 +1,17 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import {
+  buildAdminChartsData,
+  computeCombinedVisitorCount,
+  type ActivityEventPoint,
+  type AdminTimeRange,
+} from '../lib/admin-analytics.ts';
+import {
+  buildCountryTimezoneLocation,
+  isBotUserAgent,
+} from '../lib/device-parser.ts';
 import { ensureDatabaseSchema, getDb } from './index.ts';
 import {
+  activityEvents,
   adminSettings,
   connectors,
   conversations,
@@ -273,16 +284,17 @@ export async function upsertDeviceActivity(params: {
   browserName: string;
   deviceLabel: string;
   userAgent?: string | null;
-  city?: string | null;
   country?: string | null;
+  timezone?: string | null;
   eventType: 'visit' | 'message';
 }) {
   await ensureDatabaseSchema();
   const visitInc = params.eventType === 'visit' ? 1 : 0;
   const msgInc = params.eventType === 'message' ? 1 : 0;
   const now = new Date();
+  const db = getDb();
 
-  const [saved] = await getDb()
+  const [saved] = await db
     .insert(deviceSessions)
     .values({
       deviceId: params.deviceId,
@@ -292,8 +304,9 @@ export async function upsertDeviceActivity(params: {
       browserName: params.browserName,
       deviceLabel: params.deviceLabel,
       userAgent: params.userAgent ? params.userAgent.slice(0, 400) : null,
-      city: params.city ?? null,
+      city: null,
       country: params.country ?? null,
+      timezone: params.timezone ?? null,
       visitCount: visitInc > 0 ? 1 : 1,
       messageCount: msgInc,
       firstSeenAt: now,
@@ -313,14 +326,22 @@ export async function upsertDeviceActivity(params: {
         userAgent: params.userAgent
           ? params.userAgent.slice(0, 400)
           : sql`${deviceSessions.userAgent}`,
-        city: params.city ? params.city : sql`${deviceSessions.city}`,
         country: params.country ? params.country : sql`${deviceSessions.country}`,
+        timezone: params.timezone ? params.timezone : sql`${deviceSessions.timezone}`,
         visitCount: sql`${deviceSessions.visitCount} + ${visitInc}`,
         messageCount: sql`${deviceSessions.messageCount} + ${msgInc}`,
         lastSeenAt: now,
       },
     })
     .returning();
+
+  await db.insert(activityEvents).values({
+    deviceId: params.deviceId,
+    userId: params.userId ?? saved.userId ?? null,
+    eventType: params.eventType === 'message' ? 'chat' : 'visit',
+    deviceType: params.deviceType,
+    createdAt: now,
+  });
 
   return saved;
 }
@@ -332,8 +353,9 @@ export interface AdminDeviceRow {
   osName: string;
   browserName: string;
   deviceLabel: string;
-  city: string | null;
+  locationLabel: string;
   country: string | null;
+  timezone: string | null;
   visitCount: number;
   messageCount: number;
   firstSeenAt: string;
@@ -354,91 +376,231 @@ export interface AdminAccountRow {
   photoUrl: string | null;
   createdAt: string;
   deviceCount: number;
+  hasInferredHistoricalDevice: boolean;
   totalVisits: number;
   totalMessages: number;
   lastSeenAt: string | null;
 }
 
-export async function getAdminDeviceAnalytics() {
+export async function getAdminDeviceAnalytics(options?: {
+  range?: AdminTimeRange;
+  tzOffsetMinutes?: number;
+}) {
   await ensureDatabaseSchema();
   const db = getDb();
+  const range: AdminTimeRange = options?.range ?? '7d';
 
-  const rows = await db
-    .select({
-      id: deviceSessions.id,
-      deviceId: deviceSessions.deviceId,
-      deviceType: deviceSessions.deviceType,
-      osName: deviceSessions.osName,
-      browserName: deviceSessions.browserName,
-      deviceLabel: deviceSessions.deviceLabel,
-      city: deviceSessions.city,
-      country: deviceSessions.country,
-      visitCount: deviceSessions.visitCount,
-      messageCount: deviceSessions.messageCount,
-      firstSeenAt: deviceSessions.firstSeenAt,
-      lastSeenAt: deviceSessions.lastSeenAt,
-      userId: users.id,
-      userEmail: users.email,
-      userDisplayName: users.displayName,
-      userPhotoUrl: users.photoUrl,
-    })
-    .from(deviceSessions)
-    .leftJoin(users, eq(deviceSessions.userId, users.id))
-    .orderBy(desc(deviceSessions.lastSeenAt));
+  const [sessionRows, userRows, dbUserMsgRows, eventRows] = await Promise.all([
+    db
+      .select({
+        id: deviceSessions.id,
+        deviceId: deviceSessions.deviceId,
+        deviceType: deviceSessions.deviceType,
+        osName: deviceSessions.osName,
+        browserName: deviceSessions.browserName,
+        deviceLabel: deviceSessions.deviceLabel,
+        userAgent: deviceSessions.userAgent,
+        country: deviceSessions.country,
+        timezone: deviceSessions.timezone,
+        visitCount: deviceSessions.visitCount,
+        messageCount: deviceSessions.messageCount,
+        firstSeenAt: deviceSessions.firstSeenAt,
+        lastSeenAt: deviceSessions.lastSeenAt,
+        userId: users.id,
+        userEmail: users.email,
+        userDisplayName: users.displayName,
+        userPhotoUrl: users.photoUrl,
+      })
+      .from(deviceSessions)
+      .leftJoin(users, eq(deviceSessions.userId, users.id))
+      .orderBy(desc(deviceSessions.lastSeenAt)),
+    db
+      .select({
+        id: users.id,
+        email: users.email,
+        displayName: users.displayName,
+        photoUrl: users.photoUrl,
+        createdAt: users.createdAt,
+      })
+      .from(users)
+      .orderBy(desc(users.createdAt)),
+    db
+      .select({
+        userId: conversations.userId,
+        createdAt: messages.createdAt,
+      })
+      .from(messages)
+      .innerJoin(conversations, eq(messages.conversationId, conversations.id))
+      .where(eq(messages.role, 'user'))
+      .orderBy(asc(messages.createdAt)),
+    db
+      .select({
+        deviceId: activityEvents.deviceId,
+        userId: activityEvents.userId,
+        eventType: activityEvents.eventType,
+        deviceType: activityEvents.deviceType,
+        createdAt: activityEvents.createdAt,
+      })
+      .from(activityEvents)
+      .orderBy(asc(activityEvents.createdAt)),
+  ]);
 
-  const userRows = await db
-    .select({
-      id: users.id,
-      email: users.email,
-      displayName: users.displayName,
-      photoUrl: users.photoUrl,
-      createdAt: users.createdAt,
-    })
-    .from(users)
-    .orderBy(desc(users.createdAt));
+  // Separate human browsers from automated crawlers/headless runners
+  const botDeviceIds = new Set<string>();
+  const humanSessionRows = sessionRows.filter((r) => {
+    if (isBotUserAgent(r.userAgent)) {
+      botDeviceIds.add(r.deviceId);
+      return false;
+    }
+    return true;
+  });
 
-  const nowMs = Date.now();
-  const dayAgoMs = nowMs - 24 * 60 * 60 * 1000;
+  // Track earliest timestamp of new activity_events ('chat') so historical messages are merged cleanly without double-counting
+  let earliestLoggedChatMs: number | null = null;
+  for (const ev of eventRows) {
+    if (ev.deviceId && botDeviceIds.has(ev.deviceId)) continue;
+    if (ev.eventType === 'chat') {
+      const ms = ev.createdAt.getTime();
+      if (earliestLoggedChatMs === null || ms < earliestLoggedChatMs) {
+        earliestLoggedChatMs = ms;
+      }
+    }
+  }
 
+  // Real persisted user chats per Google account (no message content read)
+  const dbMessageCountByUser = new Map<number, number>();
+  const historicalMessageCountByUser = new Map<number, number>();
+  const latestDbMessageAtByUser = new Map<number, Date>();
+  const historicalChatEvents: ActivityEventPoint[] = [];
+
+  for (const m of dbUserMsgRows) {
+    dbMessageCountByUser.set(m.userId, (dbMessageCountByUser.get(m.userId) ?? 0) + 1);
+    const existingLatest = latestDbMessageAtByUser.get(m.userId);
+    if (!existingLatest || m.createdAt > existingLatest) {
+      latestDbMessageAtByUser.set(m.userId, m.createdAt);
+    }
+
+    const msgMs = m.createdAt.getTime();
+    if (earliestLoggedChatMs === null || msgMs < earliestLoggedChatMs) {
+      historicalMessageCountByUser.set(
+        m.userId,
+        (historicalMessageCountByUser.get(m.userId) ?? 0) + 1
+      );
+      historicalChatEvents.push({
+        eventType: 'chat',
+        createdAt: m.createdAt,
+        userId: m.userId,
+        deviceId: null,
+        deviceType: null,
+      });
+    }
+  }
+
+  // Logged telemetry events (excluding bots)
+  const loggedChatCountByUser = new Map<number, number>();
+  const loggedVisitCountTotal = { value: 0 };
+  const timelineEvents: ActivityEventPoint[] = [...historicalChatEvents];
+
+  for (const ev of eventRows) {
+    if (ev.deviceId && botDeviceIds.has(ev.deviceId)) continue;
+    const normalizedType: 'visit' | 'chat' = ev.eventType === 'chat' ? 'chat' : 'visit';
+    if (normalizedType === 'visit') {
+      loggedVisitCountTotal.value += 1;
+    } else if (ev.userId != null) {
+      loggedChatCountByUser.set(ev.userId, (loggedChatCountByUser.get(ev.userId) ?? 0) + 1);
+    }
+    timelineEvents.push({
+      eventType: normalizedType,
+      createdAt: ev.createdAt,
+      userId: ev.userId ?? null,
+      deviceId: ev.deviceId ?? null,
+      deviceType: ev.deviceType ?? null,
+    });
+  }
+
+  // Per-device aggregations across human sessions
   let signedInDevices = 0;
   let guestDevices = 0;
-  let totalVisits = 0;
-  let totalMessages = 0;
-  let active24hDevices = 0;
+  let sessionVisitSum = 0;
+  let guestMessageSum = 0;
 
-  const accountStats = new Map<
+  const deviceCategoryById = new Map<string, string>();
+  const accountSessionStats = new Map<
     number,
-    { deviceCount: number; totalVisits: number; totalMessages: number; lastSeenAt: Date | null }
+    { deviceCount: number; totalVisits: number; totalLoggedChats: number; lastSeenAt: Date | null }
   >();
 
-  const devices: AdminDeviceRow[] = rows.map((r) => {
-    const isSignedIn = Boolean(r.userId && r.userEmail);
-    if (isSignedIn) {
-      signedInDevices += 1;
-    } else {
-      guestDevices += 1;
-    }
-    totalVisits += r.visitCount;
-    totalMessages += r.messageCount;
-    if (r.lastSeenAt.getTime() >= dayAgoMs) {
-      active24hDevices += 1;
-    }
+  for (const r of humanSessionRows) {
+    deviceCategoryById.set(r.deviceId, r.deviceType);
+    sessionVisitSum += r.visitCount;
 
-    if (r.userId) {
-      const existing = accountStats.get(r.userId) ?? {
+    if (r.userId && r.userEmail) {
+      signedInDevices += 1;
+      const existing = accountSessionStats.get(r.userId) ?? {
         deviceCount: 0,
         totalVisits: 0,
-        totalMessages: 0,
+        totalLoggedChats: 0,
         lastSeenAt: null,
       };
       existing.deviceCount += 1;
       existing.totalVisits += r.visitCount;
-      existing.totalMessages += r.messageCount;
+      existing.totalLoggedChats += r.messageCount;
       if (!existing.lastSeenAt || r.lastSeenAt > existing.lastSeenAt) {
         existing.lastSeenAt = r.lastSeenAt;
       }
-      accountStats.set(r.userId, existing);
+      accountSessionStats.set(r.userId, existing);
+    } else {
+      guestDevices += 1;
+      guestMessageSum += r.messageCount;
     }
+  }
+
+  const effectiveMessagesByUser = new Map<number, number>();
+  let totalSignedInMessages = 0;
+
+  const accounts: AdminAccountRow[] = userRows.map((u) => {
+    const stat = accountSessionStats.get(u.id);
+    const dbCount = dbMessageCountByUser.get(u.id) ?? 0;
+    const histCount = historicalMessageCountByUser.get(u.id) ?? 0;
+    const loggedCount = Math.max(
+      loggedChatCountByUser.get(u.id) ?? 0,
+      stat?.totalLoggedChats ?? 0
+    );
+    const totalMessages = Math.max(dbCount, histCount + loggedCount);
+    effectiveMessagesByUser.set(u.id, totalMessages);
+    totalSignedInMessages += totalMessages;
+
+    const latestMsgAt = latestDbMessageAtByUser.get(u.id) ?? null;
+    let lastSeen: Date | null = stat?.lastSeenAt ?? null;
+    if (latestMsgAt && (!lastSeen || latestMsgAt > lastSeen)) {
+      lastSeen = latestMsgAt;
+    }
+
+    const rawDeviceCount = stat?.deviceCount ?? 0;
+    const hasInferredHistoricalDevice = rawDeviceCount === 0 && (totalMessages > 0 || latestMsgAt != null);
+    const effectiveDeviceCount = hasInferredHistoricalDevice ? 1 : rawDeviceCount;
+
+    return {
+      id: u.id,
+      email: u.email,
+      displayName: u.displayName,
+      photoUrl: u.photoUrl,
+      createdAt: u.createdAt.toISOString(),
+      deviceCount: effectiveDeviceCount,
+      hasInferredHistoricalDevice,
+      totalVisits: stat?.totalVisits ?? (hasInferredHistoricalDevice ? 1 : 0),
+      totalMessages,
+      lastSeenAt: lastSeen ? lastSeen.toISOString() : null,
+    };
+  });
+
+  const devices: AdminDeviceRow[] = humanSessionRows.map((r) => {
+    const isSignedIn = Boolean(r.userId && r.userEmail);
+    const userDevicesCount = r.userId ? (accountSessionStats.get(r.userId)?.deviceCount ?? 0) : 0;
+    const realSingleDeviceMsgCount =
+      r.userId && userDevicesCount === 1
+        ? Math.max(r.messageCount, effectiveMessagesByUser.get(r.userId) ?? 0)
+        : r.messageCount;
 
     return {
       id: r.id,
@@ -447,10 +609,11 @@ export async function getAdminDeviceAnalytics() {
       osName: r.osName,
       browserName: r.browserName,
       deviceLabel: r.deviceLabel,
-      city: r.city,
+      locationLabel: buildCountryTimezoneLocation(r.country, r.timezone),
       country: r.country,
+      timezone: r.timezone,
       visitCount: r.visitCount,
-      messageCount: r.messageCount,
+      messageCount: realSingleDeviceMsgCount,
       firstSeenAt: r.firstSeenAt.toISOString(),
       lastSeenAt: r.lastSeenAt.toISOString(),
       isSignedIn,
@@ -474,34 +637,37 @@ export async function getAdminDeviceAnalytics() {
     })
     .slice(0, 8);
 
-  const accounts: AdminAccountRow[] = userRows.map((u) => {
-    const stat = accountStats.get(u.id);
-    return {
-      id: u.id,
-      email: u.email,
-      displayName: u.displayName,
-      photoUrl: u.photoUrl,
-      createdAt: u.createdAt.toISOString(),
-      deviceCount: stat?.deviceCount ?? 0,
-      totalVisits: stat?.totalVisits ?? 0,
-      totalMessages: stat?.totalMessages ?? 0,
-      lastSeenAt: stat?.lastSeenAt ? stat.lastSeenAt.toISOString() : null,
-    };
+  // Add 1 inferred visit for historical registered accounts created before device_sessions existed
+  const historicalAccountsWithoutSession = accounts.filter((a) => a.hasInferredHistoricalDevice).length;
+  const totalVisits = Math.max(sessionVisitSum, loggedVisitCountTotal.value) + historicalAccountsWithoutSession;
+  const totalMessages = totalSignedInMessages + guestMessageSum;
+  const totalVisitors = computeCombinedVisitorCount({
+    signedInAccountsCount: accounts.length,
+    guestDevicesCount: guestDevices,
+  });
+
+  const charts = buildAdminChartsData({
+    events: timelineEvents,
+    deviceCategoryById,
+    range,
+    tzOffsetMinutes: options?.tzOffsetMinutes,
   });
 
   return {
     summary: {
-      totalDevices: devices.length,
+      totalVisitors,
+      totalVisits,
+      signedInAccountsCount: accounts.length,
       signedInDevices,
       guestDevices,
-      totalVisits,
       totalMessages,
-      registeredAccounts: accounts.length,
-      active24hDevices,
+      totalDevices: devices.length,
     },
+    charts,
     topDevices,
     devices: devices.slice(0, 200),
     accounts,
   };
 }
+
 

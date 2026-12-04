@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildCountryTimezoneLocation,
+  formatTimezoneLabel,
+  isBotUserAgent,
   isValidDeviceId,
   parseUserAgentSummary,
   sanitizeGeoLabel,
+  sanitizeTimezoneName,
 } from './device-parser';
 
 test('isValidDeviceId accepts UUID/random IDs and rejects malformed strings', () => {
@@ -13,6 +17,42 @@ test('isValidDeviceId accepts UUID/random IDs and rejects malformed strings', ()
   assert.equal(isValidDeviceId('../etc/passwd'), false);
   assert.equal(isValidDeviceId(''), false);
   assert.equal(isValidDeviceId(null), false);
+});
+
+test('isBotUserAgent detects headless crawlers and automated browsers while allowing human UAs', () => {
+  assert.equal(
+    isBotUserAgent(
+      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.0.0 Safari/537.36'
+    ),
+    true
+  );
+  assert.equal(isBotUserAgent('Googlebot/2.1 (+http://www.google.com/bot.html)'), true);
+  assert.equal(
+    isBotUserAgent(
+      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36',
+      true
+    ),
+    true
+  );
+  assert.equal(
+    isBotUserAgent(
+      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+      false
+    ),
+    false
+  );
+});
+
+test('country and timezone formatters produce Indonesia · WIB/WITA/WIT cleanly', () => {
+  assert.equal(sanitizeTimezoneName('Asia/Jakarta'), 'Asia/Jakarta');
+  assert.equal(sanitizeTimezoneName('Asia/Jakarta<script>'), null);
+  assert.equal(formatTimezoneLabel('Asia/Jakarta'), 'WIB');
+  assert.equal(formatTimezoneLabel('Asia/Makassar'), 'WITA');
+  assert.equal(formatTimezoneLabel('Asia/Jayapura'), 'WIT');
+  assert.equal(buildCountryTimezoneLocation('ID', 'Asia/Jakarta'), 'Indonesia · WIB');
+  assert.equal(buildCountryTimezoneLocation('ID', 'Asia/Makassar'), 'Indonesia · WITA');
+  assert.equal(buildCountryTimezoneLocation('SG', null), 'Singapura');
+  assert.equal(buildCountryTimezoneLocation(null, 'Asia/Jakarta'), 'WIB');
 });
 
 test('parseUserAgentSummary classifies Android mobile, iPhone, iPad, and Windows desktop accurately', () => {

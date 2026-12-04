@@ -2,18 +2,21 @@
 
 import type { User } from 'firebase/auth';
 import {
+  Activity,
   ArrowLeft,
   CheckCircle2,
   Eye,
   EyeOff,
+  Globe,
   KeyRound,
   Laptop,
   Loader2,
   Lock,
   Mail,
   MessageSquare,
-  MonitorSmartphone,
   Moon,
+  Pause,
+  Play,
   RefreshCw,
   Search,
   ShieldAlert,
@@ -21,20 +24,23 @@ import {
   Smartphone,
   Sun,
   Tablet,
+  UserCheck,
   Users,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AdminChartsSection } from '@/components/AdminChartsSection';
 import { GoogleSignInButton } from '@/components/GoogleSignInButton';
+import type { AdminChartsData, AdminTimeRange } from '@/lib/admin-analytics';
 
 interface AdminSummary {
-  totalDevices: number;
+  totalVisitors: number;
+  totalVisits: number;
+  signedInAccountsCount: number;
   signedInDevices: number;
   guestDevices: number;
-  totalVisits: number;
   totalMessages: number;
-  registeredAccounts: number;
-  active24hDevices: number;
+  totalDevices: number;
 }
 
 interface AdminDeviceRow {
@@ -44,8 +50,9 @@ interface AdminDeviceRow {
   osName: string;
   browserName: string;
   deviceLabel: string;
-  city: string | null;
+  locationLabel: string;
   country: string | null;
+  timezone: string | null;
   visitCount: number;
   messageCount: number;
   firstSeenAt: string;
@@ -66,6 +73,7 @@ interface AdminAccountRow {
   photoUrl: string | null;
   createdAt: string;
   deviceCount: number;
+  hasInferredHistoricalDevice: boolean;
   totalVisits: number;
   totalMessages: number;
   lastSeenAt: string | null;
@@ -74,6 +82,7 @@ interface AdminAccountRow {
 interface AdminOverviewResponse {
   databaseConfigured: boolean;
   summary: AdminSummary;
+  charts: AdminChartsData;
   topDevices: AdminDeviceRow[];
   devices: AdminDeviceRow[];
   accounts: AdminAccountRow[];
@@ -91,6 +100,15 @@ function formatDateTimeId(iso: string | null | undefined): string {
     year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
+  }).format(date);
+}
+
+function formatClockId(date: Date | null): string {
+  if (!date) return '—';
+  return new Intl.DateTimeFormat('id-ID', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
   }).format(date);
 }
 
@@ -126,10 +144,16 @@ export default function AdminDashboardPage() {
 
   const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
   const [overviewLoading, setOverviewLoading] = useState(false);
+  const [backgroundSyncing, setBackgroundSyncing] = useState(false);
   const [overviewError, setOverviewError] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
 
+  const [selectedRange, setSelectedRange] = useState<AdminTimeRange>('7d');
+  const [liveSyncEnabled, setLiveSyncEnabled] = useState(true);
   const [filterTab, setFilterTab] = useState<AdminFilterTab>('all');
   const [searchTerm, setSearchTerm] = useState('');
+
+  const inFlightRef = useRef(false);
 
   useEffect(() => {
     setIsDark(document.documentElement.classList.contains('dark'));
@@ -147,18 +171,35 @@ export default function AdminDashboardPage() {
   };
 
   const fetchOverview = useCallback(
-    async (firebaseUser: User, activeUnlockToken: string) => {
-      setOverviewLoading(true);
-      setOverviewError(null);
+    async (
+      firebaseUser: User,
+      activeUnlockToken: string,
+      rangeToLoad: AdminTimeRange,
+      options?: { silent?: boolean }
+    ) => {
+      if (inFlightRef.current && options?.silent) return;
+      inFlightRef.current = true;
+
+      if (options?.silent) {
+        setBackgroundSyncing(true);
+      } else {
+        setOverviewLoading(true);
+        setOverviewError(null);
+      }
+
       try {
         const idToken = await firebaseUser.getIdToken();
-        const res = await fetch('/api/admin/overview', {
-          headers: {
-            Authorization: `Bearer ${idToken}`,
-            'X-Admin-Unlock': activeUnlockToken,
-          },
-          cache: 'no-store',
-        });
+        const tzOffset = new Date().getTimezoneOffset();
+        const res = await fetch(
+          `/api/admin/overview?range=${encodeURIComponent(rangeToLoad)}&tzOffset=${encodeURIComponent(String(tzOffset))}`,
+          {
+            headers: {
+              Authorization: `Bearer ${idToken}`,
+              'X-Admin-Unlock': activeUnlockToken,
+            },
+            cache: 'no-store',
+          }
+        );
 
         const data = (await res.json()) as AdminOverviewResponse & { error?: string };
         if (!res.ok) {
@@ -166,18 +207,48 @@ export default function AdminDashboardPage() {
             setUnlockToken(null);
             setOverview(null);
           }
-          setOverviewError(data.error || 'Gagal memuat data Panel Admin.');
+          if (!options?.silent) {
+            setOverviewError(data.error || 'Gagal memuat data Panel Admin.');
+          }
           return;
         }
         setOverview(data);
+        setLastSyncedAt(new Date());
       } catch {
-        setOverviewError('Tidak dapat terhubung ke server untuk memuat statistik perangkat.');
+        if (!options?.silent) {
+          setOverviewError('Tidak dapat terhubung ke server untuk memuat statistik.');
+        }
       } finally {
+        inFlightRef.current = false;
         setOverviewLoading(false);
+        setBackgroundSyncing(false);
       }
     },
     []
   );
+
+  // Real-time 5-second auto-sync while Panel Admin is unlocked and visible
+  useEffect(() => {
+    if (!user || !unlockToken || !liveSyncEnabled) return;
+
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void fetchOverview(user, unlockToken, selectedRange, { silent: true });
+      }
+    }, 5000);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchOverview(user, unlockToken, selectedRange, { silent: true });
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [user, unlockToken, selectedRange, liveSyncEnabled, fetchOverview]);
 
   const verifyAdminSession = useCallback(async (firebaseUser: User | null) => {
     if (!firebaseUser) {
@@ -356,11 +427,18 @@ export default function AdminDashboardPage() {
       if (data.pinMode) setPinMode(data.pinMode);
       setPinInput('');
       setConfirmPinInput('');
-      await fetchOverview(user, data.unlockToken);
+      await fetchOverview(user, data.unlockToken, selectedRange);
     } catch {
       setPinError('Terjadi kendala koneksi saat memverifikasi PIN Admin.');
     } finally {
       setPinSubmitting(false);
+    }
+  };
+
+  const handleChangeRange = (nextRange: AdminTimeRange) => {
+    setSelectedRange(nextRange);
+    if (user && unlockToken) {
+      void fetchOverview(user, unlockToken, nextRange, { silent: true });
     }
   };
 
@@ -376,8 +454,7 @@ export default function AdminDashboardPage() {
         d.osName,
         d.browserName,
         d.deviceType,
-        d.city ?? '',
-        d.country ?? '',
+        d.locationLabel,
         d.user?.email ?? '',
         d.user?.displayName ?? '',
         d.deviceId,
@@ -517,7 +594,7 @@ export default function AdminDashboardPage() {
             <div className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-red-200 bg-white text-red-600 dark:border-red-900/50 dark:bg-[#131314] dark:text-red-400">
               <ShieldAlert className="h-5 w-5" />
             </div>
-            <h1 className="mt-4 font-display text-2xl font-semibold tracking-tight">
+            <h1 className="mt-4 font-display text-2xl font-semibold tracking-tight text-balance">
               Akses Ditolak
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-[#9aa0a6]">
@@ -549,7 +626,7 @@ export default function AdminDashboardPage() {
             <div className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#1a73e8] dark:border-[#3c4043] dark:bg-[#131314] dark:text-[#8ab4f8]">
               <KeyRound className="h-5 w-5" />
             </div>
-            <h1 className="mt-4 font-display text-xl font-semibold tracking-tight">
+            <h1 className="mt-4 font-display text-xl font-semibold tracking-tight text-balance">
               {pinMode === 'needs_setup'
                 ? 'Buat PIN Admin Pertama Kali'
                 : 'Verifikasi PIN Admin'}
@@ -557,7 +634,7 @@ export default function AdminDashboardPage() {
             <p className="mt-1.5 text-sm leading-relaxed text-slate-600 dark:text-[#9aa0a6]">
               {pinMode === 'needs_setup'
                 ? 'Akun Google Anda terverifikasi sebagai admin. Buat PIN rahasia (minimal 6 karakter) sebagai kunci lapis kedua.'
-                : 'Akun Google Anda terverifikasi. Masukkan PIN rahasia admin untuk membuka data perangkat dan pengguna.'}
+                : 'Akun Google Anda terverifikasi. Masukkan PIN rahasia admin untuk membuka data pengunjung dan perangkat.'}
             </p>
             <p className="mt-2 text-xs text-slate-500 dark:text-[#9aa0a6]">
               Masuk sebagai <span className="font-medium text-[#1f1f1f] dark:text-[#e3e3e3]">{user.email}</span>
@@ -644,24 +721,54 @@ export default function AdminDashboardPage() {
             {/* Dashboard Header */}
             <div className="flex flex-col gap-4 border-b border-slate-200 pb-5 sm:flex-row sm:items-end sm:justify-between dark:border-[#2e3033]">
               <div>
-                <h1 className="font-display text-2xl font-semibold tracking-tight sm:text-3xl">
-                  Analitik Perangkat & Akun Pengguna
+                <h1 className="font-display text-2xl font-semibold tracking-tight sm:text-3xl text-balance">
+                  Analitik Pengunjung & Akun Pengguna
                 </h1>
                 <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-[#9aa0a6]">
                   <span>Admin: {user.email}</span>
                   <span aria-hidden="true">·</span>
-                  <span>Privasi Terjaga: Metadata perangkat & email Google saja (tanpa isi chat)</span>
+                  <span className="inline-flex items-center gap-1 tabular-nums">
+                    <Activity className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>
+                      {liveSyncEnabled ? 'Live Real-Time (5 dtk)' : 'Live Dijeda'} · Pembaruan terakhir {formatClockId(lastSyncedAt)}
+                    </span>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>Privasi Terjaga (Tanpa isi chat)</span>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => unlockToken && fetchOverview(user, unlockToken)}
+                  onClick={() => setLiveSyncEnabled((v) => !v)}
+                  className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-[#1f1f1f] hover:bg-slate-50 dark:border-[#3c4043] dark:bg-[#1e1f20] dark:text-[#e3e3e3] dark:hover:bg-[#282a2c] whitespace-nowrap"
+                >
+                  {liveSyncEnabled ? (
+                    <>
+                      <Pause className="h-3.5 w-3.5 text-slate-500" />
+                      <span>Jeda Live</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <span>Aktifkan Live</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    unlockToken &&
+                    fetchOverview(user, unlockToken, selectedRange)
+                  }
                   disabled={overviewLoading}
                   className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-[#1f1f1f] hover:bg-slate-50 disabled:opacity-60 dark:border-[#3c4043] dark:bg-[#1e1f20] dark:text-[#e3e3e3] dark:hover:bg-[#282a2c] whitespace-nowrap"
                 >
-                  <RefreshCw className={`h-3.5 w-3.5 ${overviewLoading ? 'animate-spin' : ''}`} />
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${overviewLoading || backgroundSyncing ? 'animate-spin' : ''}`}
+                  />
                   <span>Muat Ulang</span>
                 </button>
 
@@ -690,47 +797,60 @@ export default function AdminDashboardPage() {
 
             {overview && !overview.databaseConfigured && (
               <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-200">
-                Database PostgreSQL belum tersambung di lingkungan ini. Hubungkan variabel <span className="font-mono font-medium">DATABASE_URL</span> di Vercel agar riwayat perangkat pengunjung dan akun Google tersimpan permanen.
+                Database PostgreSQL belum tersambung di lingkungan ini. Hubungkan variabel <span className="font-mono font-medium">DATABASE_URL</span> di Vercel agar riwayat pengunjung, grafik waktu, dan akun Google tersimpan permanen.
               </div>
             )}
 
             {overviewLoading && !overview ? (
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                {[0, 1, 2, 3].map((idx) => (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+                {[0, 1, 2, 3, 4].map((idx) => (
                   <div
                     key={idx}
-                    className="h-28 animate-pulse rounded-xl border border-slate-200 bg-[#f8fafc] dark:border-[#2e3033] dark:bg-[#1e1f20]"
+                    className="h-32 animate-pulse rounded-xl border border-slate-200 bg-[#f8fafc] dark:border-[#2e3033] dark:bg-[#1e1f20]"
                   />
                 ))}
               </div>
             ) : overview ? (
               <>
-                {/* 4 KPI Summary Strip */}
-                <section aria-label="Ringkasan statistik perangkat">
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                {/* 5 KPI Summary Strip (All-Time / Keseluruhan) */}
+                <section aria-label="Ringkasan statistik keseluruhan">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
                     <div className="rounded-xl border border-slate-200 bg-[#f8fafc] p-5 dark:border-[#2e3033] dark:bg-[#1e1f20]">
                       <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-[#9aa0a6]">
-                        <span>Total Perangkat Unik</span>
-                        <MonitorSmartphone className="h-4 w-4 text-[#1a73e8] dark:text-[#8ab4f8]" />
+                        <span>Total Jumlah Pengunjung</span>
+                        <UserCheck className="h-4 w-4 text-[#1a73e8] dark:text-[#8ab4f8]" />
                       </div>
                       <p className="mt-2 font-display text-3xl font-semibold tabular-nums">
-                        {overview.summary.totalDevices}
+                        {overview.summary.totalVisitors}
                       </p>
-                      <p className="mt-1 text-xs text-slate-500 tabular-nums dark:text-[#9aa0a6]">
-                        {overview.summary.active24hDevices} aktif 24 jam terakhir
+                      <p className="mt-1.5 text-[11px] leading-snug text-slate-500 tabular-nums dark:text-[#9aa0a6]">
+                        {overview.summary.signedInAccountsCount} akun login + {overview.summary.guestDevices} perangkat tamu (keseluruhan)
                       </p>
                     </div>
 
                     <div className="rounded-xl border border-slate-200 bg-[#f8fafc] p-5 dark:border-[#2e3033] dark:bg-[#1e1f20]">
                       <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-[#9aa0a6]">
-                        <span>Perangkat Masuk Google</span>
+                        <span>Total Kunjungan</span>
+                        <Globe className="h-4 w-4 text-[#1a73e8] dark:text-[#8ab4f8]" />
+                      </div>
+                      <p className="mt-2 font-display text-3xl font-semibold tabular-nums">
+                        {overview.summary.totalVisits}
+                      </p>
+                      <p className="mt-1.5 text-[11px] leading-snug text-slate-500 dark:text-[#9aa0a6]">
+                        Berapa Kali Semua Orang Mengakses Website Ini, Dihitung Total
+                      </p>
+                    </div>
+
+                    <div className="rounded-xl border border-slate-200 bg-[#f8fafc] p-5 dark:border-[#2e3033] dark:bg-[#1e1f20]">
+                      <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-[#9aa0a6]">
+                        <span>Akun Google Masuk</span>
                         <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                       </div>
                       <p className="mt-2 font-display text-3xl font-semibold tabular-nums">
-                        {overview.summary.signedInDevices}
+                        {overview.summary.signedInAccountsCount}
                       </p>
-                      <p className="mt-1 text-xs text-slate-500 tabular-nums dark:text-[#9aa0a6]">
-                        {overview.summary.registeredAccounts} email Google tercatat
+                      <p className="mt-1.5 text-[11px] leading-snug text-slate-500 tabular-nums dark:text-[#9aa0a6]">
+                        Dihitung per akun dari {overview.summary.signedInDevices} sesi perangkat tercatat
                       </p>
                     </div>
 
@@ -742,25 +862,33 @@ export default function AdminDashboardPage() {
                       <p className="mt-2 font-display text-3xl font-semibold tabular-nums">
                         {overview.summary.guestDevices}
                       </p>
-                      <p className="mt-1 text-xs text-slate-500 dark:text-[#9aa0a6]">
-                        Perangkat akses mode tamu
+                      <p className="mt-1.5 text-[11px] leading-snug text-slate-500 dark:text-[#9aa0a6]">
+                        Perangkat akses tamu tanpa login Google
                       </p>
                     </div>
 
                     <div className="rounded-xl border border-slate-200 bg-[#f8fafc] p-5 dark:border-[#2e3033] dark:bg-[#1e1f20]">
                       <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-[#9aa0a6]">
                         <span>Total Aktivitas Chat</span>
-                        <MessageSquare className="h-4 w-4 text-[#1a73e8] dark:text-[#8ab4f8]" />
+                        <MessageSquare className="h-4 w-4 text-[#10b981] dark:text-emerald-400" />
                       </div>
                       <p className="mt-2 font-display text-3xl font-semibold tabular-nums">
                         {overview.summary.totalMessages}
                       </p>
-                      <p className="mt-1 text-xs text-slate-500 tabular-nums dark:text-[#9aa0a6]">
-                        Dari {overview.summary.totalVisits} total kunjungan
+                      <p className="mt-1.5 text-[11px] leading-snug text-slate-500 dark:text-[#9aa0a6]">
+                        Total seluruh pesan chat nyata (riwayat & real-time)
                       </p>
                     </div>
                   </div>
                 </section>
+
+                {/* Animated Real-Time Bar & Donut Charts */}
+                <AdminChartsSection
+                  charts={overview.charts}
+                  selectedRange={selectedRange}
+                  onChangeRange={handleChangeRange}
+                  isSyncing={backgroundSyncing}
+                />
 
                 {/* Most Active Devices Section */}
                 <section
@@ -772,13 +900,13 @@ export default function AdminDashboardPage() {
                       Perangkat Paling Sering Menggunakan IlhamGPT
                     </h2>
                     <p className="mt-0.5 text-xs text-slate-500 dark:text-[#9aa0a6]">
-                      Diurutkan berdasarkan jumlah chat dikirim dan frekuensi kunjungan.
+                      Diurutkan berdasarkan jumlah chat nyata dan frekuensi kunjungan (bot & crawler otomatis disaring).
                     </p>
                   </div>
 
                   {overview.topDevices.length === 0 ? (
                     <div className="p-6 text-center text-sm text-slate-500 dark:text-[#9aa0a6]">
-                      Belum ada aktivitas perangkat yang terekam. Data muncul otomatis saat pengguna membuka atau mengirim chat di IlhamGPT.
+                      Belum ada aktivitas perangkat manusia yang terekam. Data muncul otomatis saat pengunjung membuka atau mengirim chat di IlhamGPT.
                     </div>
                   ) : (
                     <div className="divide-y divide-slate-200 dark:divide-[#2e3033]">
@@ -802,15 +930,8 @@ export default function AdminDashboardPage() {
                                 <span>
                                   {dev.user ? dev.user.email : 'Belum Masuk Google (Tamu)'}
                                 </span>
-                                {dev.city && (
-                                  <>
-                                    <span aria-hidden="true">·</span>
-                                    <span>
-                                      {dev.city}
-                                      {dev.country ? `, ${dev.country}` : ''}
-                                    </span>
-                                  </>
-                                )}
+                                <span aria-hidden="true">·</span>
+                                <span>{dev.locationLabel}</span>
                               </div>
                             </div>
                           </div>
@@ -851,7 +972,7 @@ export default function AdminDashboardPage() {
                     >
                       {(
                         [
-                          { id: 'all', label: `Semua (${overview.devices.length})` },
+                          { id: 'all', label: `Semua Perangkat (${overview.devices.length})` },
                           { id: 'signed_in', label: `Masuk Google (${overview.summary.signedInDevices})` },
                           { id: 'guest', label: `Belum Masuk (${overview.summary.guestDevices})` },
                           { id: 'accounts', label: `Email Google (${overview.accounts.length})` },
@@ -880,7 +1001,7 @@ export default function AdminDashboardPage() {
                         type="search"
                         value={searchTerm}
                         onChange={(e) => setSearchTerm(e.target.value)}
-                        placeholder="Cari email, OS, browser, atau kota..."
+                        placeholder="Cari email, OS, browser, atau zona..."
                         aria-label="Cari perangkat atau email Google"
                         className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-xs text-[#1f1f1f] outline-none focus:border-[#1a73e8] dark:border-[#3c4043] dark:bg-[#131314] dark:text-[#e3e3e3] dark:focus:border-[#8ab4f8]"
                       />
@@ -928,7 +1049,11 @@ export default function AdminDashboardPage() {
                             <div className="flex flex-wrap items-center gap-4 pl-12 sm:pl-0 text-xs tabular-nums shrink-0">
                               <span>
                                 <strong className="font-mono">{acc.deviceCount}</strong>{' '}
-                                <span className="text-slate-500 dark:text-[#9aa0a6]">perangkat</span>
+                                <span className="text-slate-500 dark:text-[#9aa0a6]">
+                                  {acc.hasInferredHistoricalDevice
+                                    ? 'perangkat (riwayat lama)'
+                                    : 'perangkat'}
+                                </span>
                               </span>
                               <span>
                                 <strong className="font-mono">{acc.totalMessages}</strong>{' '}
@@ -937,7 +1062,7 @@ export default function AdminDashboardPage() {
                               <span className="text-slate-500 dark:text-[#9aa0a6]">
                                 {acc.lastSeenAt
                                   ? `Aktif ${formatDateTimeId(acc.lastSeenAt)}`
-                                  : 'Belum ada sesi perangkat baru'}
+                                  : 'Belum ada aktivitas'}
                               </span>
                             </div>
                           </div>
@@ -957,7 +1082,7 @@ export default function AdminDashboardPage() {
                             <tr className="border-b border-slate-200 bg-[#f8fafc] text-slate-500 dark:border-[#2e3033] dark:bg-[#131314] dark:text-[#9aa0a6]">
                               <th className="px-5 py-3 font-medium">Perangkat</th>
                               <th className="px-4 py-3 font-medium">Status & Email Google</th>
-                              <th className="px-4 py-3 font-medium">Lokasi</th>
+                              <th className="px-4 py-3 font-medium">Negara & Zona Waktu</th>
                               <th className="px-4 py-3 text-right font-medium">Kunjungan</th>
                               <th className="px-4 py-3 text-right font-medium">Total Chat</th>
                               <th className="px-5 py-3 text-right font-medium">Terakhir Aktif</th>
@@ -1002,9 +1127,7 @@ export default function AdminDashboardPage() {
                                   )}
                                 </td>
                                 <td className="px-4 py-3 text-slate-600 dark:text-[#c4c7c5]">
-                                  {dev.city || dev.country
-                                    ? [dev.city, dev.country].filter(Boolean).join(', ')
-                                    : '—'}
+                                  {dev.locationLabel}
                                 </td>
                                 <td className="px-4 py-3 text-right font-mono tabular-nums font-medium">
                                   {dev.visitCount}
@@ -1052,12 +1175,8 @@ export default function AdminDashboardPage() {
 
                             <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500 tabular-nums dark:text-[#9aa0a6]">
                               <span>{formatDateTimeId(dev.lastSeenAt)}</span>
-                              {(dev.city || dev.country) && (
-                                <>
-                                  <span aria-hidden="true">·</span>
-                                  <span>{[dev.city, dev.country].filter(Boolean).join(', ')}</span>
-                                </>
-                              )}
+                              <span aria-hidden="true">·</span>
+                              <span>{dev.locationLabel}</span>
                             </div>
                           </div>
                         ))}
