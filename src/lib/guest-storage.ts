@@ -15,9 +15,9 @@ export function sanitizeConversationForStorage(conv: ConversationItem): Conversa
       .filter((m) => !m.isStreaming)
       .map((m) => ({
         ...m,
-        // Strip large base64 data URLs if > 40KB to respect browser localStorage limits
+        // Keep compressed preview thumbnails (<= 95KB) across browser restarts while guarding localStorage quota
         attachmentPreview:
-          m.attachmentPreview && m.attachmentPreview.dataUrl.length <= 45_000
+          m.attachmentPreview && m.attachmentPreview.dataUrl.length <= 95_000
             ? m.attachmentPreview
             : undefined,
       })),

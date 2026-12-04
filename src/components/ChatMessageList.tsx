@@ -5,14 +5,15 @@ import {
   Check,
   Copy,
   Download,
+  Loader2,
   Pencil,
   RotateCcw,
   Sparkles,
   Square,
   Volume2,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { stripMarkdownForSpeech } from '@/lib/guest-storage';
+import { useEffect, useRef, useState } from 'react';
+import { prepareTextForTts } from '@/lib/audio-utils';
 import type { CanvasArtifact, ChatMessage, ChatMode } from '@/lib/types';
 import { MarkdownRenderer } from './MarkdownRenderer';
 
@@ -37,12 +38,48 @@ export function ChatMessageList({
 }: ChatMessageListProps) {
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [loadingTtsMsgId, setLoadingTtsMsgId] = useState<string | null>(null);
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
-  const [hasSpeechSynthesis, setHasSpeechSynthesis] = useState(false);
+
+  const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
+  const ttsAbortRef = useRef<AbortController | null>(null);
+  const ttsAudioCacheRef = useRef<Map<string, string>>(new Map());
+
+  const stopAllAudio = () => {
+    ttsAbortRef.current?.abort();
+    ttsAbortRef.current = null;
+    if (audioPlayerRef.current) {
+      audioPlayerRef.current.pause();
+      audioPlayerRef.current.onended = null;
+      audioPlayerRef.current.onerror = null;
+      audioPlayerRef.current = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setLoadingTtsMsgId(null);
+    setSpeakingMsgId(null);
+  };
 
   useEffect(() => {
-    setHasSpeechSynthesis(typeof window !== 'undefined' && 'speechSynthesis' in window);
+    const cache = ttsAudioCacheRef.current;
+    return () => {
+      ttsAbortRef.current?.abort();
+      if (audioPlayerRef.current) {
+        audioPlayerRef.current.pause();
+        audioPlayerRef.current = null;
+      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      for (const url of cache.values()) {
+        if (url.startsWith('blob:')) {
+          URL.revokeObjectURL(url);
+        }
+      }
+      cache.clear();
+    };
   }, []);
 
   const handleCopyMessage = async (msgId: string, text: string) => {
@@ -55,30 +92,128 @@ export function ChatMessageList({
     }
   };
 
-  const handleSpeakMessage = (msgId: string, markdown: string) => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    const synth = window.speechSynthesis;
-    if (speakingMsgId === msgId) {
-      synth.cancel();
+  const speakWithBrowserFallback = (msgId: string, cleanText: string) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       setSpeakingMsgId(null);
       return;
     }
+    try {
+      const synth = window.speechSynthesis;
+      synth.cancel();
+      const utterance = new SpeechSynthesisUtterance(cleanText);
+      const voices = synth.getVoices();
+      const idVoice = voices.find((v) => v.lang.toLowerCase().startsWith('id'));
+      if (idVoice) utterance.voice = idVoice;
+      utterance.lang = 'id-ID';
+      utterance.rate = 0.98;
+      utterance.onend = () => setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
+      utterance.onerror = () => setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
+      setSpeakingMsgId(msgId);
+      synth.speak(utterance);
+    } catch {
+      setSpeakingMsgId(null);
+    }
+  };
 
-    synth.cancel();
-    const cleanText = stripMarkdownForSpeech(markdown);
+  const playAudioUrl = async (
+    msgId: string,
+    objectUrl: string,
+    fallbackText: string,
+    prewarmedAudio?: HTMLAudioElement
+  ) => {
+    const audio = prewarmedAudio ?? new Audio();
+    audioPlayerRef.current = audio;
+    audio.src = objectUrl;
+    audio.onended = () => {
+      if (audioPlayerRef.current === audio) {
+        audioPlayerRef.current = null;
+      }
+      setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
+    };
+    audio.onerror = () => {
+      if (audioPlayerRef.current === audio) {
+        audioPlayerRef.current = null;
+      }
+      speakWithBrowserFallback(msgId, fallbackText);
+    };
+    setSpeakingMsgId(msgId);
+    try {
+      await audio.play();
+    } catch {
+      if (audioPlayerRef.current === audio) {
+        audioPlayerRef.current = null;
+      }
+      speakWithBrowserFallback(msgId, fallbackText);
+    }
+  };
+
+  const handleSpeakMessage = async (msgId: string, markdown: string) => {
+    if (speakingMsgId === msgId || loadingTtsMsgId === msgId) {
+      stopAllAudio();
+      return;
+    }
+
+    stopAllAudio();
+    const cleanText = prepareTextForTts(markdown);
     if (!cleanText) return;
 
-    const utterance = new SpeechSynthesisUtterance(cleanText);
-    const voices = synth.getVoices();
-    const idVoice = voices.find((v) => v.lang.toLowerCase().startsWith('id'));
-    if (idVoice) utterance.voice = idVoice;
-    utterance.lang = 'id-ID';
-    utterance.rate = 1.0;
-    utterance.onend = () => setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
-    utterance.onerror = () => setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
+    const prewarmedAudio = new Audio();
+    prewarmedAudio.preload = 'auto';
 
-    setSpeakingMsgId(msgId);
-    synth.speak(utterance);
+    const cacheKey = `${msgId}:${cleanText.slice(0, 64)}:${cleanText.length}`;
+    const cachedUrl = ttsAudioCacheRef.current.get(cacheKey);
+    if (cachedUrl) {
+      await playAudioUrl(msgId, cachedUrl, cleanText, prewarmedAudio);
+      return;
+    }
+
+    const controller = new AbortController();
+    ttsAbortRef.current = controller;
+    setLoadingTtsMsgId(msgId);
+
+    try {
+      const res = await fetch('/api/audio/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: cleanText }),
+        signal: controller.signal,
+      });
+
+      if (controller.signal.aborted) return;
+
+      if (!res.ok) {
+        setLoadingTtsMsgId(null);
+        speakWithBrowserFallback(msgId, cleanText);
+        return;
+      }
+
+      const data = (await res.json()) as { audioBase64?: string; mimeType?: string };
+      if (!data.audioBase64 || controller.signal.aborted) {
+        setLoadingTtsMsgId(null);
+        if (!controller.signal.aborted) {
+          speakWithBrowserFallback(msgId, cleanText);
+        }
+        return;
+      }
+
+      const binary = atob(data.audioBase64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      const blob = new Blob([bytes], { type: data.mimeType || 'audio/wav' });
+      const objectUrl = URL.createObjectURL(blob);
+      ttsAudioCacheRef.current.set(cacheKey, objectUrl);
+
+      setLoadingTtsMsgId(null);
+      await playAudioUrl(msgId, objectUrl, cleanText, prewarmedAudio);
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') {
+        return;
+      }
+      setLoadingTtsMsgId(null);
+      speakWithBrowserFallback(msgId, cleanText);
+    }
   };
 
   const handleDownloadMessageMd = (msg: ChatMessage) => {
@@ -136,12 +271,12 @@ export function ChatMessageList({
                 <>
                   <div className="rounded-3xl bg-[#f0f4f9] px-4 py-2.5 text-[15px] leading-relaxed text-[#1f1f1f] dark:bg-[#282a2c] dark:text-[#e3e3e3]">
                     {msg.attachmentPreview && msg.attachmentPreview.mimeType.startsWith('image/') && (
-                      <div className="mb-2 overflow-hidden rounded-xl border border-slate-200 dark:border-[#3c4043]">
+                      <div className="mb-2 w-fit max-w-full overflow-hidden rounded-xl border border-slate-200 dark:border-[#3c4043]">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
                           src={msg.attachmentPreview.dataUrl}
                           alt={msg.attachmentPreview.name}
-                          className="max-h-52 w-auto object-contain"
+                          className="max-h-52 w-auto max-w-full object-contain"
                         />
                       </div>
                     )}
@@ -296,26 +431,35 @@ export function ChatMessageList({
                     </button>
                   )}
 
-                  {hasSpeechSynthesis && (
-                    <button
-                      type="button"
-                      onClick={() => handleSpeakMessage(msg.id, msg.content)}
-                      aria-label={speakingMsgId === msg.id ? 'Hentikan suara' : 'Bacakan jawaban'}
-                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 hover:bg-slate-100 hover:text-[#1f1f1f] dark:hover:bg-[#282a2c] dark:hover:text-[#e3e3e3] transition-colors"
-                    >
-                      {speakingMsgId === msg.id ? (
-                        <>
-                          <Square className="h-3 w-3 fill-current text-[#1a73e8] dark:text-[#8ab4f8]" />
-                          <span>Hentikan</span>
-                        </>
-                      ) : (
-                        <>
-                          <Volume2 className="h-3.5 w-3.5" />
-                          <span>Bacakan</span>
-                        </>
-                      )}
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleSpeakMessage(msg.id, msg.content)}
+                    aria-label={
+                      loadingTtsMsgId === msg.id
+                        ? 'Batalkan memuat suara'
+                        : speakingMsgId === msg.id
+                          ? 'Hentikan suara'
+                          : 'Bacakan jawaban'
+                    }
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 hover:bg-slate-100 hover:text-[#1f1f1f] dark:hover:bg-[#282a2c] dark:hover:text-[#e3e3e3] transition-colors"
+                  >
+                    {loadingTtsMsgId === msg.id ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#1a73e8] dark:text-[#8ab4f8]" />
+                        <span>Memuat suara...</span>
+                      </>
+                    ) : speakingMsgId === msg.id ? (
+                      <>
+                        <Square className="h-3 w-3 fill-current text-[#1a73e8] dark:text-[#8ab4f8]" />
+                        <span>Hentikan</span>
+                      </>
+                    ) : (
+                      <>
+                        <Volume2 className="h-3.5 w-3.5" />
+                        <span>Bacakan</span>
+                      </>
+                    )}
+                  </button>
 
                   <button
                     type="button"

@@ -95,6 +95,7 @@ export async function appendConversationMessages(
     content: string;
     sourcesJson?: string | null;
     canvasJson?: string | null;
+    attachmentJson?: string | null;
   }>
 ) {
   try {
@@ -114,6 +115,7 @@ export async function appendConversationMessages(
           content: e.content,
           sourcesJson: e.sourcesJson ?? null,
           canvasJson: e.canvasJson ?? null,
+          attachmentJson: e.attachmentJson ?? null,
         }))
       )
       .returning();

@@ -14,6 +14,7 @@ import {
   Globe,
   ImagePlus,
   Lightbulb,
+  Loader2,
   Menu,
   MessageSquarePlus,
   Mic,
@@ -34,6 +35,11 @@ import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  formatRecordingDuration,
+  isAudioFileLike,
+  pickBestAudioRecorderMimeType,
+} from '@/lib/audio-utils';
+import {
   buildDatasetPromptContext,
   parseCsvText,
   parseJsonText,
@@ -47,6 +53,13 @@ import {
   saveAccountConversations,
   saveGuestConversations,
 } from '@/lib/guest-storage';
+import {
+  isImageFileLike,
+  parseAttachmentPayloadJson,
+  prepareChatImageAttachment,
+  serializeAttachmentForDb,
+  type StoredAttachmentMeta,
+} from '@/lib/image-utils';
 import type {
   CanvasArtifact,
   ChatMessage,
@@ -124,6 +137,8 @@ export function IlhamWorkspace() {
   const [inputText, setInputText] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
   const [isListening, setIsListening] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [isTranscribingAudio, setIsTranscribingAudio] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
 
   const [activeDataset, setActiveDataset] = useState<DatasetAnalysis | null>(null);
@@ -153,10 +168,19 @@ export function IlhamWorkspace() {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const recognitionRef = useRef<SpeechRecognitionInstanceLike | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const recordingActionRef = useRef<'draft' | 'send' | 'cancel'>('draft');
+  const sendMessageRef = useRef<
+    ((promptOverride?: string, modeOverride?: ChatMode) => Promise<void>) | null
+  >(null);
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const composerToolbarRef = useRef<HTMLDivElement | null>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressTriggeredRef = useRef(false);
+  const attachmentPayloadCacheRef = useRef<Map<string, AttachmentFile>>(new Map());
 
   const activeConversation = useMemo(
     () => conversations.find((c) => c.id === activeConvId) ?? null,
@@ -188,7 +212,34 @@ export function IlhamWorkspace() {
   );
 
   useEffect(() => {
-    return () => cancelLongPressDelete();
+    return () => {
+      cancelLongPressDelete();
+      if (recordingTimerRef.current) {
+        clearInterval(recordingTimerRef.current);
+        recordingTimerRef.current = null;
+      }
+      recordingActionRef.current = 'cancel';
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // Ignore recorder stop errors during unmount
+        }
+      }
+      if (mediaStreamRef.current) {
+        for (const track of mediaStreamRef.current.getTracks()) {
+          track.stop();
+        }
+        mediaStreamRef.current = null;
+      }
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {
+          // Ignore recognition cleanup errors
+        }
+      }
+    };
   }, [cancelLongPressDelete]);
 
   useEffect(() => {
@@ -429,6 +480,7 @@ export function IlhamWorkspace() {
               content: string;
               sourcesJson?: string | null;
               canvasJson?: string | null;
+              attachmentJson?: string | null;
               createdAt: string;
             }>;
             dataset?: {
@@ -440,14 +492,25 @@ export function IlhamWorkspace() {
             } | null;
           };
 
-          const loadedMessages: ChatMessage[] = data.messages.map((m) => ({
-            id: `msg_${m.id}`,
-            role: m.role,
-            content: m.content,
-            sources: m.sourcesJson ? (JSON.parse(m.sourcesJson) as ChatSource[]) : undefined,
-            canvas: m.canvasJson ? (JSON.parse(m.canvasJson) as CanvasArtifact) : undefined,
-            createdAt: m.createdAt,
-          }));
+          const loadedMessages: ChatMessage[] = data.messages.map((m) => {
+            const parsedAtt = parseAttachmentPayloadJson(m.attachmentJson);
+            return {
+              id: `msg_${m.id}`,
+              role: m.role,
+              content: m.content,
+              sources: m.sourcesJson ? (JSON.parse(m.sourcesJson) as ChatSource[]) : undefined,
+              canvas: m.canvasJson ? (JSON.parse(m.canvasJson) as CanvasArtifact) : undefined,
+              datasetName: parsedAtt?.name,
+              attachmentPreview: parsedAtt?.dataUrl
+                ? {
+                    name: parsedAtt.name,
+                    mimeType: parsedAtt.mimeType,
+                    dataUrl: parsedAtt.dataUrl,
+                  }
+                : undefined,
+              createdAt: m.createdAt,
+            };
+          });
 
           let loadedDataset: DatasetAnalysis | null = null;
           if (data.dataset) {
@@ -591,17 +654,38 @@ export function IlhamWorkspace() {
       return;
     }
 
-    if (ext === 'txt' || ext === 'md' || ext === 'sql' || ext === 'py') {
+    const textExts = new Set([
+      'txt', 'md', 'sql', 'py', 'log', 'xml', 'yaml', 'yml', 'html', 'css',
+      'js', 'ts', 'tsx', 'jsx', 'php', 'java', 'cpp', 'c', 'sh',
+    ]);
+    if (textExts.has(ext)) {
       const text = await file.text();
       setTextFileContext({ name: file.name, content: text.slice(0, 14000) });
       return;
     }
 
-    const isImage =
-      file.type.startsWith('image/') ||
-      ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'].includes(ext);
+    if (isImageFileLike(file)) {
+      const processed = await prepareChatImageAttachment(file);
+      if (processed) {
+        setAttachment(processed);
+      }
+      return;
+    }
 
-    if (isImage || file.type === 'application/pdf' || ext === 'pdf') {
+    if (isAudioFileLike(file)) {
+      if (file.size > 3.8 * 1024 * 1024) {
+        setVoiceNotice('Ukuran berkas audio maksimal 3,8 MB agar dapat ditranskripsi dengan cepat.');
+        return;
+      }
+      await transcribeAudioBlob(file, file.type || 'audio/mp3', 'draft');
+      return;
+    }
+
+    if (file.type === 'application/pdf' || ext === 'pdf') {
+      if (file.size > 3.5 * 1024 * 1024) {
+        setVoiceNotice('Ukuran PDF maksimal 3,5 MB agar dapat diproses dengan cepat.');
+        return;
+      }
       const reader = new FileReader();
       reader.onload = () => {
         const result = String(reader.result || '');
@@ -609,11 +693,8 @@ export function IlhamWorkspace() {
         if (base64) {
           setAttachment({
             name: file.name,
-            mimeType:
-              file.type ||
-              (isImage ? `image/${ext === 'jpg' ? 'jpeg' : ext || 'png'}` : 'application/pdf'),
+            mimeType: 'application/pdf',
             base64Data: base64,
-            previewUrl: isImage ? result : undefined,
           });
         }
       };
@@ -631,6 +712,7 @@ export function IlhamWorkspace() {
     effectiveDataset,
     combinedDatasetContext,
     currentAttachment,
+    attachmentMeta,
     persistUserAndAssistant,
   }: {
     targetConvId: string;
@@ -642,6 +724,7 @@ export function IlhamWorkspace() {
     effectiveDataset: DatasetAnalysis | null;
     combinedDatasetContext: string;
     currentAttachment: AttachmentFile | null;
+    attachmentMeta?: StoredAttachmentMeta | null;
     persistUserAndAssistant: boolean;
   }) => {
     setIsStreaming(true);
@@ -722,7 +805,7 @@ export function IlhamWorkspace() {
           };
           const msg =
             errPayload.error ||
-            'Layanan sedang sibuk sesaat. Silakan kirim ulang atau tekan Buat Ulang di bawah.';
+            'Permintaan belum dapat diselesaikan saat ini. Silakan tekan Buat Ulang di bawah.';
           const isTransient = res.status >= 500 || res.status === 429;
           if (clientAttempt < 2 && isTransient && !controller.signal.aborted) {
             const baseWait =
@@ -905,7 +988,11 @@ export function IlhamWorkspace() {
             title: prompt.slice(0, 64),
             mode: effectiveMode,
             messages: [
-              { role: 'user', content: prompt },
+              {
+                role: 'user',
+                content: prompt,
+                attachmentJson: serializeAttachmentForDb(attachmentMeta),
+              },
               {
                 role: 'assistant',
                 content: finalContent,
@@ -969,9 +1056,14 @@ export function IlhamWorkspace() {
 
     const currentAttachment = attachment;
     const currentTextFile = textFileContext;
+    const userMsgId = `u_${Date.now()}`;
+
+    if (currentAttachment) {
+      attachmentPayloadCacheRef.current.set(userMsgId, currentAttachment);
+    }
 
     const userMsg: ChatMessage = {
-      id: `u_${Date.now()}`,
+      id: userMsgId,
       role: 'user',
       content: prompt,
       mode: effectiveMode,
@@ -997,11 +1089,34 @@ export function IlhamWorkspace() {
       isStreaming: true,
     };
 
-    const priorHistory = (
-      conversations.find((c) => c.id === targetConvId)?.messages ?? []
-    )
+    const existingConvMsgs = conversations.find((c) => c.id === targetConvId)?.messages ?? [];
+    const priorHistory = existingConvMsgs
       .filter((m) => !m.isStreaming && !m.error && m.content)
       .map((m) => ({ role: m.role, content: m.content }));
+
+    // Carry forward the latest image in the thread for follow-up visual questions if no new attachment was added
+    let effectiveAttachmentForApi = currentAttachment;
+    if (!effectiveAttachmentForApi && !currentTextFile) {
+      const priorImageMsg = [...existingConvMsgs]
+        .reverse()
+        .find((m) => m.role === 'user' && m.attachmentPreview?.mimeType.startsWith('image/'));
+      if (priorImageMsg) {
+        const cachedFull = attachmentPayloadCacheRef.current.get(priorImageMsg.id);
+        if (cachedFull) {
+          effectiveAttachmentForApi = cachedFull;
+        } else if (priorImageMsg.attachmentPreview?.dataUrl) {
+          const base64 = priorImageMsg.attachmentPreview.dataUrl.split(',')[1] || '';
+          if (base64) {
+            effectiveAttachmentForApi = {
+              name: priorImageMsg.attachmentPreview.name,
+              mimeType: priorImageMsg.attachmentPreview.mimeType,
+              base64Data: base64,
+              previewUrl: priorImageMsg.attachmentPreview.dataUrl,
+            };
+          }
+        }
+      }
+    }
 
     if (!targetConvId) {
       targetConvId = `local_${Date.now()}`;
@@ -1046,6 +1161,18 @@ export function IlhamWorkspace() {
       .filter(Boolean)
       .join('\n\n');
 
+    const attachmentMeta: StoredAttachmentMeta | null = userMsg.attachmentPreview
+      ? {
+          name: userMsg.attachmentPreview.name,
+          mimeType: userMsg.attachmentPreview.mimeType,
+          dataUrl: userMsg.attachmentPreview.dataUrl,
+        }
+      : currentAttachment
+        ? { name: currentAttachment.name, mimeType: currentAttachment.mimeType }
+        : currentTextFile
+          ? { name: currentTextFile.name, mimeType: 'text/plain' }
+          : null;
+
     await executeStreamIntoMessage({
       targetConvId,
       existingDbId,
@@ -1055,9 +1182,31 @@ export function IlhamWorkspace() {
       effectiveMode,
       effectiveDataset,
       combinedDatasetContext,
-      currentAttachment,
+      currentAttachment: effectiveAttachmentForApi,
+      attachmentMeta,
       persistUserAndAssistant: true,
     });
+  };
+
+  sendMessageRef.current = async (promptOverride?: string, modeOverride?: ChatMode) => {
+    await sendMessage(promptOverride, modeOverride);
+  };
+
+  const resolveAttachmentFromMessage = (msg: ChatMessage): AttachmentFile | null => {
+    const cached = attachmentPayloadCacheRef.current.get(msg.id);
+    if (cached) return cached;
+    if (msg.attachmentPreview?.dataUrl) {
+      const base64Data = msg.attachmentPreview.dataUrl.split(',')[1] || '';
+      if (base64Data) {
+        return {
+          name: msg.attachmentPreview.name,
+          mimeType: msg.attachmentPreview.mimeType,
+          base64Data,
+          previewUrl: msg.attachmentPreview.dataUrl,
+        };
+      }
+    }
+    return null;
   };
 
   // In-place retry or regenerate without duplicating the user's message bubble
@@ -1078,6 +1227,16 @@ export function IlhamWorkspace() {
       .slice(0, actualUserIdx)
       .filter((m) => !m.isStreaming && !m.error && m.content)
       .map((m) => ({ role: m.role, content: m.content }));
+
+    let retryAttachment = resolveAttachmentFromMessage(targetUserMsg);
+    if (!retryAttachment) {
+      const priorImageMsg = [...msgs.slice(0, actualUserIdx)]
+        .reverse()
+        .find((m) => m.role === 'user' && m.attachmentPreview?.mimeType.startsWith('image/'));
+      if (priorImageMsg) {
+        retryAttachment = resolveAttachmentFromMessage(priorImageMsg);
+      }
+    }
 
     setConversations((prev) =>
       prev.map((c) =>
@@ -1107,6 +1266,16 @@ export function IlhamWorkspace() {
       ? buildDatasetPromptContext(activeDataset)
       : '';
 
+    const retryMeta: StoredAttachmentMeta | null = targetUserMsg.attachmentPreview
+      ? {
+          name: targetUserMsg.attachmentPreview.name,
+          mimeType: targetUserMsg.attachmentPreview.mimeType,
+          dataUrl: targetUserMsg.attachmentPreview.dataUrl,
+        }
+      : targetUserMsg.datasetName
+        ? { name: targetUserMsg.datasetName, mimeType: 'application/octet-stream' }
+        : null;
+
     await executeStreamIntoMessage({
       targetConvId: activeConversation.id,
       existingDbId: activeConversation.dbId,
@@ -1116,7 +1285,8 @@ export function IlhamWorkspace() {
       effectiveMode,
       effectiveDataset: activeDataset,
       combinedDatasetContext,
-      currentAttachment: null,
+      currentAttachment: retryAttachment,
+      attachmentMeta: retryMeta,
       persistUserAndAssistant: Boolean(targetAssistantMsg.error),
     });
   };
@@ -1166,6 +1336,15 @@ export function IlhamWorkspace() {
       ? buildDatasetPromptContext(activeDataset)
       : '';
 
+    const editedAttachment = resolveAttachmentFromMessage(msgs[userIdx]);
+    const editedMeta: StoredAttachmentMeta | null = msgs[userIdx].attachmentPreview
+      ? {
+          name: msgs[userIdx].attachmentPreview.name,
+          mimeType: msgs[userIdx].attachmentPreview.mimeType,
+          dataUrl: msgs[userIdx].attachmentPreview.dataUrl,
+        }
+      : null;
+
     await executeStreamIntoMessage({
       targetConvId: activeConversation.id,
       existingDbId: activeConversation.dbId,
@@ -1175,7 +1354,8 @@ export function IlhamWorkspace() {
       effectiveMode,
       effectiveDataset: activeDataset,
       combinedDatasetContext,
-      currentAttachment: null,
+      currentAttachment: editedAttachment,
+      attachmentMeta: editedMeta,
       persistUserAndAssistant: true,
     });
   };
@@ -1192,14 +1372,115 @@ export function IlhamWorkspace() {
     URL.revokeObjectURL(url);
   };
 
-  const handleToggleVoiceInput = () => {
-    setVoiceNotice(null);
-    if (isListening && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setIsListening(false);
+  const blobToBase64 = (blob: Blob): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const raw = String(reader.result || '');
+        const idx = raw.indexOf(',');
+        resolve(idx >= 0 ? raw.slice(idx + 1) : '');
+      };
+      reader.onerror = () => reject(new Error('Gagal membaca audio rekaman.'));
+      reader.readAsDataURL(blob);
+    });
+
+  const transcribeAudioBlob = async (
+    blob: Blob,
+    mimeType: string,
+    targetAction: 'draft' | 'send'
+  ) => {
+    if (blob.size < 200) {
+      setVoiceNotice('Rekaman terlalu singkat. Mohon tahan sejenak lalu ucapkan pertanyaan Anda.');
       return;
     }
 
+    setIsTranscribingAudio(true);
+    setVoiceNotice(null);
+    try {
+      const audioBase64 = await blobToBase64(blob);
+      if (!audioBase64) {
+        setVoiceNotice('Audio rekaman tidak dapat dibaca. Silakan coba lagi.');
+        return;
+      }
+
+      const res = await fetch('/api/audio/transcribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          audioBase64,
+          mimeType: (mimeType || blob.type || 'audio/webm').split(';')[0],
+        }),
+      });
+
+      const data = (await res.json()) as {
+        transcript?: string;
+        audible?: boolean;
+        error?: string;
+      };
+
+      if (!res.ok) {
+        setVoiceNotice(data.error || 'Gagal memproses suara. Silakan coba rekam ulang.');
+        return;
+      }
+
+      if (!data.audible || !data.transcript?.trim()) {
+        setVoiceNotice('Suara tidak terdengar jelas. Mohon dekatkan mikrofon dan ulangi.');
+        return;
+      }
+
+      const transcript = data.transcript.trim();
+      if (targetAction === 'send' && sendMessageRef.current && !isStreaming) {
+        await sendMessageRef.current(transcript);
+      } else {
+        setInputText((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
+        setTimeout(() => textareaRef.current?.focus(), 0);
+      }
+    } catch {
+      setVoiceNotice('Gagal mengirim rekaman suara ke server. Periksa koneksi Anda.');
+    } finally {
+      setIsTranscribingAudio(false);
+    }
+  };
+
+  const cleanupRecordingStream = () => {
+    if (recordingTimerRef.current) {
+      clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      for (const track of mediaStreamRef.current.getTracks()) {
+        track.stop();
+      }
+      mediaStreamRef.current = null;
+    }
+    mediaRecorderRef.current = null;
+    setRecordingSeconds(0);
+    setIsListening(false);
+  };
+
+  const stopRecordingWithAction = (action: 'draft' | 'send' | 'cancel') => {
+    recordingActionRef.current = action;
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      try {
+        mediaRecorderRef.current.stop();
+      } catch {
+        cleanupRecordingStream();
+      }
+      return;
+    }
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // Ignore fallback stop errors
+      }
+      setIsListening(false);
+      return;
+    }
+    cleanupRecordingStream();
+  };
+
+  const startBrowserSpeechRecognitionFallback = () => {
     const win = window as unknown as {
       SpeechRecognition?: new () => SpeechRecognitionInstanceLike;
       webkitSpeechRecognition?: new () => SpeechRecognitionInstanceLike;
@@ -1207,7 +1488,7 @@ export function IlhamWorkspace() {
     const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
     if (!SpeechRec) {
       setVoiceNotice(
-        'Browser ini belum mendukung dikte suara langsung. Gunakan Chrome atau Edge versi terbaru.'
+        'Perangkat atau browser ini tidak mendukung perekaman mikrofon. Anda tetap bisa mengunggah berkas audio (.mp3/.wav/.m4a) melalui tombol +.'
       );
       return;
     }
@@ -1223,7 +1504,11 @@ export function IlhamWorkspace() {
           .join(' ')
           .trim();
         if (transcript) {
-          setInputText((prev) => (prev ? `${prev} ${transcript}` : transcript));
+          if (recordingActionRef.current === 'send' && sendMessageRef.current) {
+            void sendMessageRef.current(transcript);
+          } else {
+            setInputText((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
+          }
         }
       };
       rec.onerror = () => {
@@ -1234,11 +1519,106 @@ export function IlhamWorkspace() {
         setIsListening(false);
       };
       recognitionRef.current = rec;
+      recordingActionRef.current = 'draft';
       setIsListening(true);
       rec.start();
     } catch {
       setIsListening(false);
       setVoiceNotice('Tidak dapat mengaktifkan mikrofon di frame pratinjau ini.');
+    }
+  };
+
+  const handleToggleVoiceInput = async () => {
+    setVoiceNotice(null);
+    if (isTranscribingAudio) return;
+
+    if (isListening) {
+      stopRecordingWithAction('draft');
+      return;
+    }
+
+    const canRecordAudio =
+      typeof navigator !== 'undefined' &&
+      Boolean(navigator.mediaDevices?.getUserMedia) &&
+      typeof MediaRecorder !== 'undefined';
+
+    if (!canRecordAudio) {
+      startBrowserSpeechRecognitionFallback();
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      mediaStreamRef.current = stream;
+      audioChunksRef.current = [];
+      recordingActionRef.current = 'draft';
+
+      const preferredMime = pickBestAudioRecorderMimeType((m) =>
+        typeof MediaRecorder.isTypeSupported === 'function'
+          ? MediaRecorder.isTypeSupported(m)
+          : false
+      );
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
+
+      const activeMime = recorder.mimeType || preferredMime || 'audio/webm';
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        const action = recordingActionRef.current;
+        const chunks = [...audioChunksRef.current];
+        audioChunksRef.current = [];
+        cleanupRecordingStream();
+
+        if (action === 'cancel') return;
+        const audioBlob = new Blob(chunks, { type: activeMime });
+        void transcribeAudioBlob(audioBlob, activeMime, action === 'send' ? 'send' : 'draft');
+      };
+
+      recorder.onerror = () => {
+        cleanupRecordingStream();
+        setVoiceNotice('Terjadi gangguan saat merekam suara. Silakan coba lagi.');
+      };
+
+      mediaRecorderRef.current = recorder;
+      setRecordingSeconds(0);
+      setIsListening(true);
+      recorder.start(250);
+
+      recordingTimerRef.current = setInterval(() => {
+        setRecordingSeconds((prev) => {
+          const next = prev + 1;
+          if (next >= 115) {
+            stopRecordingWithAction('draft');
+          }
+          return next;
+        });
+      }, 1000);
+    } catch (err) {
+      cleanupRecordingStream();
+      const errName = (err as { name?: string })?.name || '';
+      if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+        setVoiceNotice(
+          'Izin mikrofon ditolak browser. Aktifkan izin mikrofon di pengaturan situs lalu coba lagi.'
+        );
+      } else if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+        setVoiceNotice(
+          'Mikrofon tidak terdeteksi di perangkat ini. Anda juga bisa mengunggah file audio via tombol +.'
+        );
+      } else {
+        startBrowserSpeechRecognitionFallback();
+      }
     }
   };
 
@@ -1864,6 +2244,55 @@ export function IlhamWorkspace() {
                   </div>
                 )}
 
+                {(isListening || isTranscribingAudio) && (
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#1a73e8]/25 bg-white px-3 py-2 text-xs dark:border-[#8ab4f8]/30 dark:bg-[#282a2c]">
+                    {isTranscribingAudio ? (
+                      <div className="flex items-center gap-2 font-medium text-[#1a73e8] dark:text-[#8ab4f8]">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <span>Mengubah suara menjadi teks...</span>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex items-center gap-2 font-medium text-[#1f1f1f] dark:text-[#e3e3e3]">
+                          <span
+                            aria-hidden="true"
+                            className="inline-block h-2.5 w-2.5 rounded-full bg-red-500 animate-pulse"
+                          />
+                          <span>
+                            Merekam suara · {formatRecordingDuration(recordingSeconds)}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => stopRecordingWithAction('cancel')}
+                            aria-label="Batalkan rekaman suara"
+                            className="rounded-lg px-2.5 py-1 font-medium text-slate-600 hover:bg-slate-100 dark:text-[#c4c7c5] dark:hover:bg-[#3c4043]"
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => stopRecordingWithAction('draft')}
+                            aria-label="Ubah suara menjadi teks"
+                            className="rounded-lg border border-slate-200 px-2.5 py-1 font-medium text-[#1f1f1f] hover:bg-slate-100 dark:border-[#3c4043] dark:text-[#e3e3e3] dark:hover:bg-[#3c4043]"
+                          >
+                            Transkrip
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => stopRecordingWithAction('send')}
+                            aria-label="Kirim pesan suara"
+                            className="rounded-lg bg-[#1a73e8] px-2.5 py-1 font-medium text-white hover:bg-[#1557b0] dark:bg-[#8ab4f8] dark:text-[#131314]"
+                          >
+                            Kirim Suara
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
                 <textarea
                   ref={textareaRef}
                   rows={1}
@@ -1924,7 +2353,7 @@ export function IlhamWorkspace() {
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept=".csv,.tsv,.xlsx,.xls,.json,.txt,.md,.sql,.py,.pdf"
+                      accept=".csv,.tsv,.xlsx,.xls,.json,.txt,.md,.sql,.py,.log,.xml,.yaml,.yml,.html,.css,.js,.ts,.tsx,.jsx,.php,.java,.cpp,.c,.sh,.pdf,.mp3,.wav,.m4a,.ogg,.webm,.aac,.flac"
                       className="hidden"
                       onChange={(e) => {
                         const file = e.target.files?.[0];
@@ -1979,11 +2408,12 @@ export function IlhamWorkspace() {
 
                     <button
                       type="button"
+                      disabled={isTranscribingAudio}
                       onClick={handleToggleVoiceInput}
-                      aria-label={isListening ? 'Hentikan dikte suara' : 'Input suara mikrofon'}
-                      className={`inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors ${
+                      aria-label={isListening ? 'Selesai merekam suara' : 'Rekam pesan suara'}
+                      className={`inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors disabled:opacity-50 ${
                         isListening
-                          ? 'bg-[#1a73e8]/15 text-[#1a73e8] dark:bg-[#8ab4f8]/20 dark:text-[#8ab4f8]'
+                          ? 'bg-red-500/15 text-red-600 dark:bg-red-500/20 dark:text-red-400'
                           : 'text-slate-600 hover:bg-slate-200/70 dark:text-[#c4c7c5] dark:hover:bg-[#282a2c]'
                       }`}
                     >

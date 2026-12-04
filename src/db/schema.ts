@@ -30,6 +30,7 @@ export const messages = pgTable('messages', {
   content: text('content').notNull(),
   sourcesJson: text('sources_json'),
   canvasJson: text('canvas_json'),
+  attachmentJson: text('attachment_json'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 

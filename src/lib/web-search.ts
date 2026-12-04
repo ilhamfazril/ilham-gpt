@@ -89,7 +89,7 @@ export function extractUrlsAndDomains(text: string): string[] {
 }
 
 export function isIlhamFazrilQuery(text: string): boolean {
-  return /\b(ilham\s+fazril|ilhamfazril|ilhamgpt)\b|\b(pembuat|pencipta|pendiri|developer|owner)\s+(ilham\s*gpt|web\s+ini|aplikasi\s+ini)\b/i.test(
+  return /\b(ilham\s+fazril|ilhamfazril|ilham\s*gpt)\b|\b(pembuat|pencipta|pendiri|developer|owner)\s+(?:aplikasi\s+|web\s+)?(ilham\s*gpt|web\s+ini|aplikasi\s+ini)\b/i.test(
     text
   );
 }

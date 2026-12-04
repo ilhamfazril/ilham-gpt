@@ -156,12 +156,17 @@ export function detectPromptCapabilities(
   };
 }
 
-export function selectModelChain(_mode: ChatMode = 'chat', depth: ReasoningDepth = 'fast'): string[] {
-  if (depth === 'deep') {
-    return ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+export function selectModelChain(
+  _mode: ChatMode = 'chat',
+  depth: ReasoningDepth = 'fast',
+  hasAttachment = false
+): string[] {
+  if (depth === 'deep' || hasAttachment) {
+    // Deep reasoning or multimodal image/document analysis: strongest reliable multimodal model first, then ultra-stable Flash-Lite backups
+    return ['gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite'];
   }
-  // Flash-Lite as fast primary for near-instant streaming & higher free-tier stability
-  return ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'];
+  // Fast everyday chat: instant streaming primary + verified reliable backups
+  return ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.5-flash'];
 }
 
 export function resolveThinkingLevelForModel(
@@ -171,10 +176,10 @@ export function resolveThinkingLevelForModel(
   if (depth === 'deep') {
     return ThinkingLevel.HIGH;
   }
-  if (model === 'gemini-3.1-flash-lite') {
+  if (model === 'gemini-3.1-flash-lite' || model === 'gemini-3.5-flash-lite') {
     return ThinkingLevel.MINIMAL;
   }
-  // gemini-4-hydrogen supports LOW (not MINIMAL)
+  // gemini-3.5-flash supports LOW/HIGH smoothly
   return ThinkingLevel.LOW;
 }
 
@@ -200,7 +205,8 @@ export function buildIlhamSystemInstruction(
   mode: ChatMode,
   hasDataset: boolean,
   promptText = '',
-  currentDateLabel = formatCurrentIndonesianDate()
+  currentDateLabel = formatCurrentIndonesianDate(),
+  hasAttachment = false
 ): string {
   const baseIdentity = `Kamu adalah IlhamGPT, asisten AI dan analis data serbabisa kelas dunia.
 Konteks Waktu Aktual: Hari ini adalah ${currentDateLabel} (WIB). Jadikan tanggal ini sebagai acuan waktu saat ini.
@@ -221,6 +227,13 @@ Prinsip Jawaban:
   };
 
   const parts = [baseIdentity, modeDirectives[mode]];
+
+  if (hasAttachment) {
+    parts.push(`Protokol Analisis Gambar, PDF & Lampiran Tingkat Tinggi:
+1. Lakukan inspeksi visual/dokumen secara menyeluruh dan mendalam: baca seluruh teks/OCR (papan nama, spanduk, label, dokumen, struk, tangkapan layar aplikasi, kode program, rumus, tabel, atau grafik), analisis bentuk arsitektur, logo/lambang instansi, warna, rambu, dan konteks lingkungan.
+2. Jawab setiap pertanyaan pengguna secara langsung, tajam, terstruktur, dan tuntas berdasarkan isi gambar atau berkas yang dilampirkan.
+3. Untuk identifikasi lokasi/objek: sebutkan terlebih dahulu ciri visual faktual yang terlihat jelas pada gambar (tulisan, logo, bentuk bangunan, warna, penanda sekitar). Jika terdapat teks/landmark khas yang memastikan identitasnya, sebutkan dengan akurat; jika tidak ada papan nama/penanda unik yang terbaca, berikan analisis ciri terbaik beserta kandidat paling masuk akal tanpa mengarang kepastian palsu.`);
+  }
 
   if (promptWantsCanvas(mode, hasDataset, promptText)) {
     parts.push(`Protokol Panel Canvas Interaktif:
@@ -263,12 +276,11 @@ export function classifyGeminiError(err: unknown): ClassifiedGeminiError {
     return {
       tag: '429',
       statusCode: 429,
-      // Do NOT hammer the same project key with another model when 429 RPM hits
-      allowSameKeyModelFallback: false,
+      allowSameKeyModelFallback: true,
       allowAlternateKeyFallback: true,
-      retryAfterMs: 5000,
+      retryAfterMs: 2500,
       message:
-        'Antrean permintaan sedang penuh sesaat. Mohon tunggu sebentar lalu kirim ulang pertanyaan Anda.',
+        'Batas pemrosesan sementara telah tercapai. Silakan kirim ulang atau tekan Buat Ulang sebentar lagi.',
     };
   }
   if (is503) {
@@ -277,9 +289,9 @@ export function classifyGeminiError(err: unknown): ClassifiedGeminiError {
       statusCode: 500,
       allowSameKeyModelFallback: true,
       allowAlternateKeyFallback: true,
-      retryAfterMs: 3000,
+      retryAfterMs: 1800,
       message:
-        'Layanan model sedang sibuk sementara. Silakan kirim ulang pertanyaan Anda beberapa saat lagi.',
+        'Koneksi ke layanan pemrosesan AI tidak stabil saat ini. Silakan tekan Buat Ulang untuk mencoba kembali.',
     };
   }
   if (is404) {
@@ -288,8 +300,8 @@ export function classifyGeminiError(err: unknown): ClassifiedGeminiError {
       statusCode: 500,
       allowSameKeyModelFallback: true,
       allowAlternateKeyFallback: true,
-      retryAfterMs: 2000,
-      message: 'Model cadangan sedang disiapkan. Silakan ulangi pertanyaan Anda.',
+      retryAfterMs: 1200,
+      message: 'Model cadangan sedang disiapkan. Silakan tekan Buat Ulang.',
     };
   }
   if (isAbort) {
@@ -298,9 +310,9 @@ export function classifyGeminiError(err: unknown): ClassifiedGeminiError {
       statusCode: 500,
       allowSameKeyModelFallback: true,
       allowAlternateKeyFallback: true,
-      retryAfterMs: 2500,
+      retryAfterMs: 1800,
       message:
-        'Respons membutuhkan waktu lebih lama dari biasanya. Silakan kirim ulang pertanyaan Anda.',
+        'Waktu pemrosesan melebihi batas. Silakan kirim ulang atau tekan Buat Ulang.',
     };
   }
   if (is403or400) {
@@ -311,7 +323,7 @@ export function classifyGeminiError(err: unknown): ClassifiedGeminiError {
       allowAlternateKeyFallback: false,
       retryAfterMs: 0,
       message:
-        'Kunci API Gemini belum aktif atau tidak valid. Periksa pengaturan Settings > Secrets.',
+        'Kunci API Gemini belum aktif atau tidak valid. Periksa pengaturan Environment Variables.',
     };
   }
   return {
@@ -319,9 +331,9 @@ export function classifyGeminiError(err: unknown): ClassifiedGeminiError {
     statusCode: 500,
     allowSameKeyModelFallback: false,
     allowAlternateKeyFallback: false,
-    retryAfterMs: 2500,
+    retryAfterMs: 1800,
     message:
-      'Koneksi ke layanan AI sempat terganggu sementara. Silakan kirim ulang pertanyaan Anda.',
+      'Permintaan belum dapat diselesaikan karena gangguan koneksi sementara. Silakan tekan Buat Ulang.',
   };
 }
 

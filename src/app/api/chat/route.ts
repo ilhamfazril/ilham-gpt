@@ -165,21 +165,23 @@ export async function POST(req: NextRequest) {
     const systemInstruction = buildIlhamSystemInstruction(
       mode,
       Boolean(datasetContext),
-      effectiveWebQuery
+      effectiveWebQuery,
+      undefined,
+      Boolean(body.attachment?.base64Data && body.attachment?.mimeType)
     );
 
+    const hasAttachment = Boolean(body.attachment?.base64Data && body.attachment?.mimeType);
     const tools: Array<Record<string, Record<string, never>>> = [];
     if (useWebSearch) tools.push({ googleSearch: {} });
     if (useUrlContext) tools.push({ urlContext: {} });
 
-    const [primaryModel, secondaryModel] = selectModelChain(mode, depth);
-    const firstByteTimeoutMs = depth === 'deep' || useWebSearch ? 35000 : 25000;
+    const modelChain = selectModelChain(mode, depth, hasAttachment);
+    const firstByteTimeoutMs = depth === 'deep' || useWebSearch || hasAttachment ? 26000 : 20000;
 
     const startKeyIdx = keyRotationCounter % apiKeys.length;
     keyRotationCounter = (keyRotationCounter + 1) % 100000;
-    const primaryKey = apiKeys[startKeyIdx];
-    const secondaryKey =
-      apiKeys.length > 1 ? apiKeys[(startKeyIdx + 1) % apiKeys.length] : null;
+    const rotatedKeys = apiKeys.map((_, idx) => apiKeys[(startKeyIdx + idx) % apiKeys.length]);
+    const primaryKey = rotatedKeys[0];
 
     interface AttemptSpec {
       apiKey: string;
@@ -210,8 +212,14 @@ export async function POST(req: NextRequest) {
       const stallTimer = setTimeout(() => abortCtrl.abort(), firstByteTimeoutMs);
       try {
         const stream = await openStream(spec, abortCtrl.signal);
+        const iterator = stream[Symbol.asyncIterator]();
+        const firstStep = await iterator.next();
+        if (firstStep.done) {
+          throw new Error('503 UNAVAILABLE: empty response stream');
+        }
+        clearTimeout(stallTimer);
         timings.push(`${label};dur=${Date.now() - start};desc="${spec.model}:open"`);
-        return { stream, stallTimer, spec };
+        return { firstChunk: firstStep.value, iterator, stallTimer, spec };
       } catch (err) {
         clearTimeout(stallTimer);
         const info = classifyGeminiError(err);
@@ -220,8 +228,10 @@ export async function POST(req: NextRequest) {
       }
     };
 
+    type StreamItem = Awaited<ReturnType<typeof openStream>> extends AsyncIterable<infer T> ? T : never;
     let active: {
-      stream: Awaited<ReturnType<typeof openStream>>;
+      firstChunk: StreamItem;
+      iterator: AsyncIterator<StreamItem>;
       stallTimer: ReturnType<typeof setTimeout>;
       spec: AttemptSpec;
     } | null = null;
@@ -238,7 +248,7 @@ export async function POST(req: NextRequest) {
         active = await runSingleAttempt(
           {
             apiKey: primaryKey,
-            model: primaryModel,
+            model: modelChain[0],
             withTools: true,
           },
           'a0'
@@ -252,39 +262,25 @@ export async function POST(req: NextRequest) {
         }
       }
     } else if (tools.length === 0) {
-      try {
-        active = await runSingleAttempt(
-          {
-            apiKey: primaryKey,
-            model: primaryModel,
-            withTools: false,
-          },
-          'a0'
-        );
-      } catch (err) {
-        lastError = err;
-        const info = classifyGeminiError(err);
-        if (info.tag === '429' && secondaryKey && info.allowAlternateKeyFallback) {
-          try {
-            active = await runSingleAttempt(
-              { apiKey: secondaryKey, model: primaryModel, withTools: false },
-              'a1'
-            );
-          } catch (err2) {
-            lastError = err2;
-          }
-        } else if (info.allowSameKeyModelFallback) {
+      outerLoop: for (let mIdx = 0; mIdx < modelChain.length; mIdx++) {
+        const model = modelChain[mIdx];
+        for (let kIdx = 0; kIdx < rotatedKeys.length; kIdx++) {
           try {
             active = await runSingleAttempt(
               {
-                apiKey: secondaryKey ?? primaryKey,
-                model: secondaryModel,
+                apiKey: rotatedKeys[kIdx],
+                model,
                 withTools: false,
               },
-              'a1'
+              `a${mIdx}_${kIdx}`
             );
-          } catch (err2) {
-            lastError = err2;
+            break outerLoop;
+          } catch (err) {
+            lastError = err;
+            const info = classifyGeminiError(err);
+            if (info.tag === 'auth') {
+              break outerLoop;
+            }
           }
         }
       }
@@ -303,17 +299,27 @@ export async function POST(req: NextRequest) {
         research.contextText ||
         '[CATATAN PENCARIAN WEB]\nPenelusuran web langsung tidak menemukan hasil publik yang terverifikasi untuk kueri ini. DILARANG KERAS mengarang, menebak, atau mengisi data profil, riwayat pendidikan, pekerjaan, atau tautan dari asumsi. Nyatakan secara jujur dan minta maaf bahwa informasi tersebut tidak tercantum / tidak ditemukan pada sumber web.';
 
-      const plainModels = [
-        { apiKey: primaryKey, model: primaryModel, withTools: false, extraContext },
-        { apiKey: secondaryKey ?? primaryKey, model: secondaryModel, withTools: false, extraContext },
-      ];
-
-      for (let i = 0; i < plainModels.length; i++) {
-        try {
-          active = await runSingleAttempt(plainModels[i], `wf${i}`);
-          break;
-        } catch (err) {
-          lastError = err;
+      webLoop: for (let mIdx = 0; mIdx < modelChain.length; mIdx++) {
+        const model = modelChain[mIdx];
+        for (let kIdx = 0; kIdx < rotatedKeys.length; kIdx++) {
+          try {
+            active = await runSingleAttempt(
+              {
+                apiKey: rotatedKeys[kIdx],
+                model,
+                withTools: false,
+                extraContext,
+              },
+              `wf${mIdx}_${kIdx}`
+            );
+            break webLoop;
+          } catch (err) {
+            lastError = err;
+            const info = classifyGeminiError(err);
+            if (info.tag === 'auth') {
+              break webLoop;
+            }
+          }
         }
       }
     }
@@ -344,33 +350,36 @@ export async function POST(req: NextRequest) {
         for (const src of fallbackSources) {
           sourceMap.set(src.uri, src);
         }
-        let timerCleared = false;
+        let timerCleared = true;
+
+        const handleChunk = (chunk: StreamItem) => {
+          const textDelta = chunk.text ?? '';
+          if (textDelta) {
+            fullText += textDelta;
+            controller.enqueue(
+              encoder.encode(JSON.stringify({ type: 'chunk', text: textDelta }) + '\n')
+            );
+          }
+
+          const groundingChunks =
+            chunk.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+          for (const g of groundingChunks) {
+            const web = (g as { web?: { uri?: string; title?: string } }).web;
+            if (web?.uri && /^https?:\/\//i.test(web.uri)) {
+              sourceMap.set(web.uri, {
+                uri: web.uri,
+                title: web.title || web.uri,
+              });
+            }
+          }
+        };
 
         try {
-          for await (const chunk of active.stream) {
-            if (!timerCleared) {
-              clearTimeout(active.stallTimer);
-              timerCleared = true;
-            }
-            const textDelta = chunk.text ?? '';
-            if (textDelta) {
-              fullText += textDelta;
-              controller.enqueue(
-                encoder.encode(JSON.stringify({ type: 'chunk', text: textDelta }) + '\n')
-              );
-            }
-
-            const groundingChunks =
-              chunk.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
-            for (const g of groundingChunks) {
-              const web = (g as { web?: { uri?: string; title?: string } }).web;
-              if (web?.uri && /^https?:\/\//i.test(web.uri)) {
-                sourceMap.set(web.uri, {
-                  uri: web.uri,
-                  title: web.title || web.uri,
-                });
-              }
-            }
+          handleChunk(active.firstChunk);
+          while (true) {
+            const step = await active.iterator.next();
+            if (step.done) break;
+            handleChunk(step.value);
           }
 
           const parsed = parseCanvasFromMarkdown(fullText);

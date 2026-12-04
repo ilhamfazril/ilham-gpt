@@ -12,28 +12,39 @@ import {
   selectModelChain,
 } from './gemini';
 
-test('selectModelChain uses flash-lite primary for fast mode and hydrogen primary for deep mode', () => {
+test('selectModelChain uses reliable multimodal chain for attachments/deep and instant flash-lite chain for fast chat', () => {
   assert.deepEqual(selectModelChain('chat', 'fast'), [
     'gemini-3.1-flash-lite',
-    'gemini-4-hydrogen',
+    'gemini-3.5-flash-lite',
+    'gemini-3.5-flash',
   ]);
   assert.deepEqual(selectModelChain('chat', 'deep'), [
-    'gemini-4-hydrogen',
+    'gemini-3.5-flash',
     'gemini-3.1-flash-lite',
+    'gemini-3.5-flash-lite',
+  ]);
+  assert.deepEqual(selectModelChain('chat', 'fast', true), [
+    'gemini-3.5-flash',
+    'gemini-3.1-flash-lite',
+    'gemini-3.5-flash-lite',
   ]);
 });
 
-test('resolveThinkingLevelForModel uses MINIMAL for flash-lite fast and LOW for hydrogen fast', () => {
+test('resolveThinkingLevelForModel uses MINIMAL for flash-lite models, LOW for 3.5-flash fast, and HIGH for deep', () => {
   assert.equal(
     resolveThinkingLevelForModel('gemini-3.1-flash-lite', 'fast'),
     ThinkingLevel.MINIMAL
   );
   assert.equal(
-    resolveThinkingLevelForModel('gemini-4-hydrogen', 'fast'),
+    resolveThinkingLevelForModel('gemini-3.5-flash-lite', 'fast'),
+    ThinkingLevel.MINIMAL
+  );
+  assert.equal(
+    resolveThinkingLevelForModel('gemini-3.5-flash', 'fast'),
     ThinkingLevel.LOW
   );
   assert.equal(
-    resolveThinkingLevelForModel('gemini-3.1-flash-lite', 'deep'),
+    resolveThinkingLevelForModel('gemini-3.5-flash', 'deep'),
     ThinkingLevel.HIGH
   );
 });
@@ -100,19 +111,24 @@ test('parseGeminiApiKeys deduplicates and ignores placeholders', () => {
   assert.deepEqual(keys, ['key_1', 'key_2', 'key_3']);
 });
 
-test('classifyGeminiError prevents same-key 429 hammering and allows 503 model fallback', () => {
+test('buildIlhamSystemInstruction includes high-level visual protocol when attachment is present', () => {
+  const withImg = buildIlhamSystemInstruction('chat', false, 'Dimana ini?', 'Kamis, 4 Desember 2026', true);
+  assert.equal(withImg.includes('Protokol Analisis Gambar, PDF & Lampiran Tingkat Tinggi'), true);
+});
+
+test('classifyGeminiError allows fallback across independent models and never uses sibuk wording', () => {
   const rateLimit = classifyGeminiError(new Error('429 RESOURCE_EXHAUSTED'));
   assert.equal(rateLimit.tag, '429');
   assert.equal(rateLimit.statusCode, 429);
-  assert.equal(rateLimit.allowSameKeyModelFallback, false);
+  assert.equal(rateLimit.allowSameKeyModelFallback, true);
   assert.equal(rateLimit.allowAlternateKeyFallback, true);
-  assert.equal(rateLimit.retryAfterMs, 5000);
+  assert.equal(rateLimit.message.toLowerCase().includes('sibuk'), false);
 
   const unavailable = classifyGeminiError(new Error('503 UNAVAILABLE: high demand'));
   assert.equal(unavailable.tag, '503');
   assert.equal(unavailable.statusCode, 500);
   assert.equal(unavailable.allowSameKeyModelFallback, true);
-  assert.equal(unavailable.retryAfterMs, 3000);
+  assert.equal(unavailable.message.toLowerCase().includes('sibuk'), false);
 
   const authErr = classifyGeminiError(new Error('PERMISSION_DENIED: API_KEY_INVALID'));
   assert.equal(authErr.tag, 'auth');

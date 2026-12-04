@@ -41,6 +41,7 @@ export async function POST(req: NextRequest) {
         content: string;
         sourcesJson?: string | null;
         canvasJson?: string | null;
+        attachmentJson?: string | null;
       }>;
     };
 

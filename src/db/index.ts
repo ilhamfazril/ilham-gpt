@@ -72,8 +72,10 @@ export async function ensureDatabaseSchema(): Promise<void> {
           "content" text NOT NULL,
           "sources_json" text,
           "canvas_json" text,
+          "attachment_json" text,
           "created_at" timestamp DEFAULT now() NOT NULL
         );
+        ALTER TABLE "messages" ADD COLUMN IF NOT EXISTS "attachment_json" text;
 
         CREATE TABLE IF NOT EXISTS "datasets" (
           "id" serial PRIMARY KEY NOT NULL,
