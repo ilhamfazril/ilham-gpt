@@ -7,9 +7,11 @@ import {
   HardDrive,
   LogOut,
   Moon,
+  ShieldCheck,
   Sun,
   X,
 } from 'lucide-react';
+import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -20,6 +22,7 @@ interface GoogleSignInButtonProps {
   loading: boolean;
   syncMode?: AccountSyncMode;
   isDark?: boolean;
+  isAdmin?: boolean;
   onSignIn: () => void;
   onSwitchAccount: () => void;
   onSignOut: () => void;
@@ -31,6 +34,7 @@ export function GoogleSignInButton({
   loading,
   syncMode = 'local',
   isDark = false,
+  isAdmin = false,
   onSignIn,
   onSwitchAccount,
   onSignOut,
@@ -210,6 +214,20 @@ export function GoogleSignInButton({
                     <span>Keluar dari akun</span>
                   </button>
                 </div>
+
+                {isAdmin && (
+                  <div className="mt-2 overflow-hidden rounded-2xl bg-white shadow-xs dark:bg-[#1e1f20]">
+                    <Link
+                      href="/admin"
+                      role="menuitem"
+                      onClick={() => setMenuOpen(false)}
+                      className="flex min-h-[44px] w-full items-center gap-3 px-4 py-2.5 text-left text-xs font-semibold text-[#1a73e8] hover:bg-blue-50/70 dark:text-[#8ab4f8] dark:hover:bg-[#282a2c] transition-colors"
+                    >
+                      <ShieldCheck className="h-4 w-4 shrink-0" />
+                      <span>Panel Admin</span>
+                    </Link>
+                  </div>
+                )}
 
                 {onToggleTheme && (
                   <div className="mt-2 overflow-hidden rounded-2xl bg-white shadow-xs dark:bg-[#1e1f20]">

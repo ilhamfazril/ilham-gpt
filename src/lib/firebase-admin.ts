@@ -7,6 +7,8 @@ const GOOGLE_SECURETOKEN_JWK_URL =
 export interface DecodedFirebaseIdToken {
   uid: string;
   email?: string;
+  emailVerified?: boolean;
+  signInProvider?: string;
   name?: string;
   picture?: string;
   iss: string;
@@ -141,6 +143,11 @@ export async function verifyJwtWithJwks(
     throw new Error('Subject UID token Firebase tidak valid.');
   }
 
+  const firebaseClaim =
+    payload.firebase && typeof payload.firebase === 'object'
+      ? (payload.firebase as { sign_in_provider?: unknown })
+      : undefined;
+
   return {
     uid: payload.sub,
     sub: payload.sub,
@@ -150,6 +157,11 @@ export async function verifyJwtWithJwks(
     exp: payload.exp,
     auth_time: typeof payload.auth_time === 'number' ? payload.auth_time : undefined,
     email: typeof payload.email === 'string' ? payload.email : undefined,
+    emailVerified: payload.email_verified === true,
+    signInProvider:
+      typeof firebaseClaim?.sign_in_provider === 'string'
+        ? firebaseClaim.sign_in_provider
+        : undefined,
     name: typeof payload.name === 'string' ? payload.name : undefined,
     picture: typeof payload.picture === 'string' ? payload.picture : undefined,
   };

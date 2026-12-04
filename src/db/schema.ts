@@ -62,10 +62,35 @@ export const connectors = pgTable('connectors', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+export const deviceSessions = pgTable('device_sessions', {
+  id: serial('id').primaryKey(),
+  deviceId: text('device_id').notNull().unique(),
+  userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+  deviceType: text('device_type').notNull(),
+  osName: text('os_name').notNull(),
+  browserName: text('browser_name').notNull(),
+  deviceLabel: text('device_label').notNull(),
+  userAgent: text('user_agent'),
+  city: text('city'),
+  country: text('country'),
+  visitCount: integer('visit_count').notNull().default(1),
+  messageCount: integer('message_count').notNull().default(0),
+  firstSeenAt: timestamp('first_seen_at').defaultNow().notNull(),
+  lastSeenAt: timestamp('last_seen_at').defaultNow().notNull(),
+});
+
+export const adminSettings = pgTable('admin_settings', {
+  id: serial('id').primaryKey(),
+  key: text('key').notNull().unique(),
+  value: text('value').notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
 export const usersRelations = relations(users, ({ many }) => ({
   conversations: many(conversations),
   datasets: many(datasets),
   connectors: many(connectors),
+  deviceSessions: many(deviceSessions),
 }));
 
 export const conversationsRelations = relations(conversations, ({ one, many }) => ({
@@ -101,3 +126,11 @@ export const connectorsRelations = relations(connectors, ({ one }) => ({
     references: [users.id],
   }),
 }));
+
+export const deviceSessionsRelations = relations(deviceSessions, ({ one }) => ({
+  user: one(users, {
+    fields: [deviceSessions.userId],
+    references: [users.id],
+  }),
+}));
+

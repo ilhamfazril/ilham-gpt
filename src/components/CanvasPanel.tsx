@@ -403,7 +403,7 @@ export function CanvasPanel({
           <div className="space-y-5">
             {activeChart ? (
               <>
-                <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-3">
                   <div>
                     <h3 className="font-display text-base font-semibold text-[#1f1f1f] dark:text-[#e3e3e3]">
                       {activeChart.title}
@@ -414,52 +414,67 @@ export function CanvasPanel({
                       </p>
                     )}
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {(['bar', 'line', 'area', 'donut'] as ChartKind[]).map((kind) => {
-                      const active = (chartTypeOverride ?? activeChart.chartType) === kind;
-                      const label =
-                        kind === 'bar'
-                          ? 'Batang'
-                          : kind === 'line'
-                            ? 'Garis'
-                            : kind === 'area'
-                              ? 'Area'
-                              : 'Donat';
-                      return (
-                        <button
-                          key={kind}
-                          type="button"
-                          onClick={() => setChartTypeOverride(kind)}
-                          className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
-                            active
-                              ? 'bg-[#1a73e8] text-white dark:bg-[#8ab4f8] dark:text-[#131314]'
-                              : 'border border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-[#3c4043] dark:text-[#9aa0a6] dark:hover:bg-[#282a2c]'
-                          }`}
-                        >
-                          {label}
-                        </button>
-                      );
-                    })}
-                    <button
-                      type="button"
-                      disabled={exportingFormat !== null}
-                      onClick={handleDownloadChartPng}
-                      title="Unduh grafik PNG berkualitas tinggi"
-                      aria-label="Unduh grafik PNG"
-                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-[#3c4043] dark:text-[#c4c7c5] dark:hover:bg-[#282a2c] whitespace-nowrap"
+
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <div
+                      role="group"
+                      aria-label="Pilih tipe grafik"
+                      className="inline-flex items-center gap-0.5 rounded-lg bg-slate-100 p-1 dark:bg-[#1e1f20]"
                     >
-                      <Download className="h-3.5 w-3.5" />
-                      <span>{exportingFormat === 'chart-png' ? 'Menyiapkan...' : 'PNG'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleDownloadChartSvg}
-                      title="Unduh grafik vektor SVG"
-                      aria-label="Unduh grafik SVG"
-                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#3c4043] dark:text-[#c4c7c5] dark:hover:bg-[#282a2c] whitespace-nowrap"
+                      {(['bar', 'line', 'area', 'donut'] as ChartKind[]).map((kind) => {
+                        const active = (chartTypeOverride ?? activeChart.chartType) === kind;
+                        const label =
+                          kind === 'bar'
+                            ? 'Batang'
+                            : kind === 'line'
+                              ? 'Garis'
+                              : kind === 'area'
+                                ? 'Area'
+                                : 'Donat';
+                        return (
+                          <button
+                            key={kind}
+                            type="button"
+                            onClick={() => setChartTypeOverride(kind)}
+                            className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                              active
+                                ? 'bg-white text-[#1f1f1f] shadow-xs dark:bg-[#282a2c] dark:text-[#e3e3e3]'
+                                : 'text-slate-600 hover:text-[#1f1f1f] dark:text-[#9aa0a6] dark:hover:text-[#e3e3e3]'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div
+                      role="group"
+                      aria-label="Unduh grafik"
+                      className="inline-flex items-center gap-1.5 shrink-0"
                     >
-                      <span>SVG</span>
-                    </button>
+                      <button
+                        type="button"
+                        disabled={exportingFormat !== null}
+                        onClick={handleDownloadChartPng}
+                        title="Unduh grafik PNG berkualitas tinggi"
+                        aria-label="Unduh grafik PNG"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#1a73e8] px-3 py-1.5 text-xs font-medium text-white shadow-xs hover:bg-[#1557b0] disabled:opacity-50 dark:bg-[#8ab4f8] dark:text-[#131314] dark:hover:bg-[#aecbfa] transition-colors whitespace-nowrap"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>{exportingFormat === 'chart-png' ? 'Menyiapkan...' : 'Unduh PNG'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDownloadChartSvg}
+                        title="Unduh grafik vektor SVG"
+                        aria-label="Unduh grafik SVG"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-[#3c4043] dark:bg-[#282a2c] dark:text-[#e3e3e3] dark:hover:bg-[#333538] transition-colors whitespace-nowrap"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>SVG</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
 

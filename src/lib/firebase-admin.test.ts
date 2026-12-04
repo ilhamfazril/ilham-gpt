@@ -33,6 +33,8 @@ test('verifyJwtWithJwks accepts valid RS256 Firebase ID token', async () => {
       exp: now + 3600,
       auth_time: now - 30,
       email: 'ilham@example.com',
+      email_verified: true,
+      firebase: { sign_in_provider: 'google.com' },
       name: 'Ilham',
     },
     privateKey
@@ -46,6 +48,8 @@ test('verifyJwtWithJwks accepts valid RS256 Firebase ID token', async () => {
 
   assert.equal(decoded.uid, 'uid_abc123');
   assert.equal(decoded.email, 'ilham@example.com');
+  assert.equal(decoded.emailVerified, true);
+  assert.equal(decoded.signInProvider, 'google.com');
   assert.equal(decoded.name, 'Ilham');
 });
 

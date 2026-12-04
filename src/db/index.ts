@@ -99,10 +99,38 @@ export async function ensureDatabaseSchema(): Promise<void> {
           "created_at" timestamp DEFAULT now() NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS "device_sessions" (
+          "id" serial PRIMARY KEY NOT NULL,
+          "device_id" text NOT NULL UNIQUE,
+          "user_id" integer REFERENCES "users"("id") ON DELETE SET NULL,
+          "device_type" text NOT NULL,
+          "os_name" text NOT NULL,
+          "browser_name" text NOT NULL,
+          "device_label" text NOT NULL,
+          "user_agent" text,
+          "city" text,
+          "country" text,
+          "visit_count" integer DEFAULT 1 NOT NULL,
+          "message_count" integer DEFAULT 0 NOT NULL,
+          "first_seen_at" timestamp DEFAULT now() NOT NULL,
+          "last_seen_at" timestamp DEFAULT now() NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS "admin_settings" (
+          "id" serial PRIMARY KEY NOT NULL,
+          "key" text NOT NULL UNIQUE,
+          "value" text NOT NULL,
+          "updated_at" timestamp DEFAULT now() NOT NULL
+        );
+
         CREATE INDEX IF NOT EXISTS "idx_conversations_user_updated"
           ON "conversations" ("user_id", "updated_at" DESC);
         CREATE INDEX IF NOT EXISTS "idx_messages_conversation"
           ON "messages" ("conversation_id", "created_at", "id");
+        CREATE INDEX IF NOT EXISTS "idx_device_sessions_last_seen"
+          ON "device_sessions" ("last_seen_at" DESC);
+        CREATE INDEX IF NOT EXISTS "idx_device_sessions_user"
+          ON "device_sessions" ("user_id");
       `);
     })().catch((err) => {
       global._schemaReadyPromise = undefined;

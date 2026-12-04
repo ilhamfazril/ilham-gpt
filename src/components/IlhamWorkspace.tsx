@@ -49,6 +49,7 @@ import {
   applyTableTransform,
   extractTextFromDocxArrayBuffer,
 } from '@/lib/document-utils';
+import { trackDeviceEvent } from '@/lib/device-client';
 import {
   formatConversationAsMarkdown,
   loadAccountConversations,
@@ -155,8 +156,10 @@ export function IlhamWorkspace() {
   const [openPopover, setOpenPopover] = useState<'plus' | 'tools' | 'depth' | null>(null);
   const [pendingDeleteConv, setPendingDeleteConv] = useState<ConversationItem | null>(null);
   const [accountSyncMode, setAccountSyncMode] = useState<AccountSyncMode>('local');
+  const [isAdminUser, setIsAdminUser] = useState(false);
 
   const activeUidRef = useRef<string | null>(null);
+  const initialVisitTrackedRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
@@ -343,6 +346,11 @@ export function IlhamWorkspace() {
   useEffect(() => {
     let active = true;
     let unsub: (() => void) | undefined;
+    const guestFallbackTimer = setTimeout(() => {
+      if (!active || initialVisitTrackedRef.current) return;
+      initialVisitTrackedRef.current = true;
+      void trackDeviceEvent('visit', null);
+    }, 800);
 
     (async () => {
       try {
@@ -369,6 +377,26 @@ export function IlhamWorkspace() {
             }
             setAccountSyncMode('checking');
             syncFromCloudSql(firebaseUser, cachedForAccount);
+
+            if (!initialVisitTrackedRef.current || switched) {
+              initialVisitTrackedRef.current = true;
+              void trackDeviceEvent('visit', () => firebaseUser.getIdToken());
+            }
+
+            firebaseUser
+              .getIdToken()
+              .then((token) =>
+                fetch('/api/admin/session', {
+                  headers: { Authorization: `Bearer ${token}` },
+                })
+              )
+              .then((res) => (res.ok ? res.json() : { isAdmin: false }))
+              .then((data: { isAdmin?: boolean }) => {
+                if (active) setIsAdminUser(Boolean(data.isAdmin));
+              })
+              .catch(() => {
+                if (active) setIsAdminUser(false);
+              });
           } else {
             if (activeUidRef.current !== null) {
               activeUidRef.current = null;
@@ -379,6 +407,11 @@ export function IlhamWorkspace() {
               setConversations(loadGuestConversations());
             }
             setAccountSyncMode('local');
+            setIsAdminUser(false);
+            if (!initialVisitTrackedRef.current) {
+              initialVisitTrackedRef.current = true;
+              void trackDeviceEvent('visit', null);
+            }
           }
         });
       } catch {
@@ -388,6 +421,7 @@ export function IlhamWorkspace() {
 
     return () => {
       active = false;
+      clearTimeout(guestFallbackTimer);
       unsub?.();
     };
   }, [syncFromCloudSql]);
@@ -426,6 +460,7 @@ export function IlhamWorkspace() {
     }
     activeUidRef.current = null;
     setUser(null);
+    setIsAdminUser(false);
     setAccountSyncMode('local');
     setActiveConvId(null);
     setConversations(loadGuestConversations());
@@ -1142,6 +1177,8 @@ export function IlhamWorkspace() {
     const prompt =
       rawPrompt || (attachment || textFileContext ? 'Tolong analisis lampiran ini.' : '');
     if (!prompt || isStreaming) return;
+
+    void trackDeviceEvent('message', user ? () => user.getIdToken() : null);
 
     const effectiveMode = modeOverride ?? mode;
     const effectiveDataset =
@@ -1968,6 +2005,7 @@ export function IlhamWorkspace() {
                 loading={authLoading}
                 syncMode={accountSyncMode}
                 isDark={isDark}
+                isAdmin={isAdminUser}
                 onSignIn={handleSignIn}
                 onSwitchAccount={handleSignIn}
                 onSignOut={handleSignOut}
