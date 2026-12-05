@@ -227,4 +227,13 @@ test('runServerWebResearch enriches short Tavily hits using zero-cost full-page 
   assert.deepEqual(fetchedUrls, ['https://budisantoso.dev/']);
   assert.equal(res.hits[0].content?.includes('S1 Teknik Informatika ITB'), true);
   assert.equal(res.contextText.includes('DILARANG KERAS'), true);
+  assert.equal(res.contextText.includes('ABAIKAN sumber tersebut'), true);
+});
+
+test('extractSignificantTerms filters conversational fillers/profanity while keeping genuine animal queries intact', () => {
+  assert.deepEqual(extractSignificantTerms('Loh sekarang kan tanggal 6 anjing'), []);
+  assert.deepEqual(
+    extractSignificantTerms('Jenis hewan anjing peliharaan ramah anak'),
+    ['jenis', 'hewan', 'anjing', 'peliharaan', 'ramah', 'anak']
+  );
 });

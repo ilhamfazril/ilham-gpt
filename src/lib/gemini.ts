@@ -61,9 +61,46 @@ export function promptWantsCanvas(
   );
 }
 
+export function isCasualInterjectionOrFollowUpConfirmation(promptText: string): boolean {
+  const normalized = promptText
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalized) return true;
+
+  const words = normalized.split(' ').filter(Boolean);
+  if (
+    words.length <= 4 &&
+    /^(owalah+|oalah+|oh+|ooo+|oke+|ok|sip|siap|mantap|keren|bagus|wkwk+|haha+|hehe+|hihi+|makasih|terima kasih|thanks|yaudah|ya udah|oh gitu|gitu ya|iya|iyaa+|bener|benar|betul|enggak|nggak|gak|ga|tidak|masa|wah|lah|loh|lho)$/i.test(
+      normalized
+    )
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 export function shouldAutoWebSearch(promptText: string): boolean {
   const trimmed = promptText.trim();
   if (!trimmed) return false;
+
+  if (isCasualInterjectionOrFollowUpConfirmation(trimmed)) {
+    return false;
+  }
+
+  // Pure conversational confirmation / reaction / date check (e.g. "Berarti resmi rilis hari ini?", "Loh sekarang kan tanggal 6")
+  if (
+    /^(berarti|jadi|loh|lho|kok|emang|memang|bukannya|bukankah|terus|lalu|kalau\s+begitu|padahal|kan|sekarang\s+kan|masa)\b/i.test(
+      trimmed
+    ) &&
+    !/https?:\/\/|\b(cari di google|carikan|telusuri|cek internet|cek di web|berita|harga|kurs|cuaca|skor)\b/i.test(
+      trimmed
+    )
+  ) {
+    return false;
+  }
 
   // Profile, person, creator, education, career, or entity lookup queries
   if (
@@ -74,11 +111,13 @@ export function shouldAutoWebSearch(promptText: string): boolean {
     return true;
   }
 
-  // Real-time / time-sensitive news, prices, weather, sports, current year
+  // Real-time / time-sensitive news, prices, weather, sports, or explicit release lookup
   if (
-    /\b(terbaru|terkini|hari ini|sekarang|saat ini|bulan ini|tahun ini|berita|kabar|update|harga|kurs|cuaca|skor|hasil pertandingan|jadwal|pemenang|rilis|versi terbaru|2025|2026|2027)\b/i.test(
+    /\b(berita|kabar terbaru|harga|kurs|cuaca|skor|hasil pertandingan|jadwal|pemenang|versi terbaru|rilis terbaru|update terbaru)\b/i.test(
       trimmed
-    )
+    ) ||
+    (/\b(terbaru|terkini)\b/i.test(trimmed) &&
+      /\b(hari ini|sekarang|saat ini|bulan ini|tahun ini|2025|2026|2027)\b/i.test(trimmed))
   ) {
     return true;
   }
@@ -113,23 +152,50 @@ export function resolveEffectiveWebQuery(
       latest
     );
   const hasExplicitMultiWordName = /\b[A-Z][a-z]{2,}\s+[A-Z][a-z]{2,}\b/.test(latest);
+  const hasExplicitSubjectKeyword = /\b(ilham\s*gpt|ilham\s+fazril|harga|kurs|cuaca|skor|resep|hukum)\b/i.test(
+    latest
+  );
+  const startsAsConversationalFollowUp =
+    /^(berarti|jadi|loh|lho|kok|emang|memang|bukannya|bukankah|terus|lalu|kalau\s+begitu|padahal|kan|sekarang\s+kan|masa|resminya|jam\s+berapa|tanggal\s+berapa)\b/i.test(
+      latest
+    ) || /^(bagaimana|apa|dimana|di mana|kapan|lulusan|cek)\b/i.test(latest);
   const looksReferentialFollowUp =
-    /\b(dia|beliau|tersebut|nya|portofolionya|pendidikannya|sekolahnya|kuliahnya|pekerjaannya|karirnya|pengalamannya|kontaknya)\b/i.test(
+    /\b(dia|beliau|tersebut|nya|portofolionya|pendidikannya|sekolahnya|kuliahnya|pekerjaannya|karirnya|pengalamannya|kontaknya|rilisnya|versinya|tanggalnya|pembuatnya|hari\s+ini|sekarang|tanggal\s+\d+)\b/i.test(
       latest
     ) ||
-    /^(bagaimana|apa|dimana|di mana|kapan|lulusan|cek)\b/i.test(latest);
+    startsAsConversationalFollowUp ||
+    isCasualInterjectionOrFollowUpConfirmation(latest);
 
-  if (!hasUrlOrDomain && !hasExplicitMultiWordName && looksReferentialFollowUp && userMessages.length >= 2) {
+  if (
+    !hasUrlOrDomain &&
+    !hasExplicitMultiWordName &&
+    !hasExplicitSubjectKeyword &&
+    looksReferentialFollowUp &&
+    userMessages.length >= 2
+  ) {
+    let fallbackAnchor: string | null = null;
     for (let i = userMessages.length - 2; i >= Math.max(0, userMessages.length - 4); i--) {
       const prev = userMessages[i].content.trim();
-      if (
-        prev.length <= 240 &&
-        (/\b[A-Z][a-z]{2,}\s+[A-Z][a-z]{2,}\b/.test(prev) ||
-          /ilham\s*fazril|ilhamfazril|ilhamgpt/i.test(prev) ||
-          /https?:\/\/|\.[a-z]{2,}/i.test(prev))
-      ) {
+      if (prev.length > 240) continue;
+
+      const isExplicitAnchor =
+        /\b[A-Z][a-z]{2,}\s+[A-Z][a-z]{2,}\b/.test(prev) ||
+        /ilham\s*fazril|ilhamfazril|ilham\s*gpt|pembuat|profil|biodata/i.test(prev) ||
+        /https?:\/\/|\.[a-z]{2,}/i.test(prev);
+      const isSecondaryFollowUp =
+        /^(berarti|jadi|loh|lho|kok|emang|memang|bukannya|bukankah|terus|lalu|kalau\s+begitu|padahal|kan|sekarang\s+kan|masa|owalah+|oalah+)\b/i.test(
+          prev
+        );
+
+      if (isExplicitAnchor && !isSecondaryFollowUp) {
         return `${prev} — ${latest}`;
       }
+      if (!fallbackAnchor && (isExplicitAnchor || /\b(rilis|versi)\b/i.test(prev))) {
+        fallbackAnchor = prev;
+      }
+    }
+    if (fallbackAnchor) {
+      return `${fallbackAnchor} — ${latest}`;
     }
   }
 
@@ -220,12 +286,12 @@ export function buildIlhamSystemInstruction(
   hasAttachment = false
 ): string {
   const baseIdentity = `Kamu adalah IlhamGPT, asisten AI dan analis data serbabisa kelas dunia.
-Konteks Waktu Aktual: Hari ini adalah ${currentDateLabel} (WIB). Jadikan tanggal ini sebagai acuan waktu saat ini.
+Konteks Waktu Aktual: Hari ini (waktu Indonesia / WIB) adalah ${currentDateLabel}. Jadikan tanggal kalender WIB ini sebagai acuan waktu "hari ini" dan "sekarang" saat ini.
 Prinsip Jawaban:
-1. Berikan jawaban yang akurat, mendalam, logis, terstruktur dengan Markdown rapi, dan langsung ke inti persoalan tanpa basa-basi kosong.
-2. Bahasa utama antarmuka adalah Bahasa Indonesia yang alami dan profesional, namun kamu WAJIB fasih menjawab dalam bahasa apa pun yang diminta atau digunakan pengguna—termasuk SELURUH bahasa daerah di Indonesia (Jawa Ngoko/Krama, Sunda, Minangkabau, Batak, Bali, Bugis, Makassar, Banjar, Betawi, Aceh, Madura, Sasak, Dayak, Papua, dll.) serta seluruh bahasa dunia.
+1. Berikan jawaban yang akurat, konsisten dengan alur percakapan sebelumnya, logis, terstruktur dengan Markdown rapi, dan langsung ke inti persoalan tanpa basa-basi kosong.
+2. Bahasa utama antarmuka dan percakapan adalah Bahasa Indonesia yang alami dan profesional. Kamu WAJIB fasih menjawab dalam seluruh bahasa daerah di Indonesia (Jawa Ngoko/Krama, Sunda, Minangkabau, Batak, Bali, Bugis, Makassar, Banjar, Betawi, Aceh, Madura, Sasak, Dayak, Papua, dll.) maupun bahasa asing HANYA apabila pengguna menulis kalimat utuh dalam bahasa tersebut atau secara eksplisit meminta dijawab/diterjemahkan dalam bahasa tersebut—jangan pernah beralih bahasa daerah hanya karena kata seru, partikel kasual, atau respons singkat seperti "owalah", "loh", "kok", "oke", "sip", atau candaan.
 3. Kuasai penalaran umum, sains, matematika, bisnis, penulisan kreatif, pemrograman, serta analisis data tingkat lanjut setara model AI frontier global.
-4. ANTI-HALUSINASI KETAT: Jangan pernah mengarang, menebak, atau mengisi kekosongan fakta tentang seseorang (seperti nama sekolah, universitas, jurusan, tahun lulus, pengalaman kerja, biodata, angka, atau URL sumber) dari ingatan umum bila tidak tertulis secara eksplisit di sumber konteks. Jika hasil penelusuran web atau konten situs resmi/portofolio (seperti .my.id) disediakan pada konteks, baca seluruh bagian konten hingga akhir dan utamakan fakta aktual dari sumber tersebut secara lengkap serta akurat. Kamu HANYA diperbolehkan meminta maaf / menyatakan belum mengetahui jika informasi yang ditanyakan memang benar-benar tidak tercantum di dalam sumber tersebut.`;
+4. ANTI-HALUSINASI KETAT: Jangan pernah mengarang, menebak, atau mengisi kekosongan fakta tentang seseorang (seperti nama sekolah, universitas, jurusan, tahun lulus, pengalaman kerja, biodata, angka, atau URL sumber) dari ingatan umum bila tidak tertulis secara eksplisit di sumber konteks. Utamakan fakta dari [OTAK / KAMUS RESMI PLATFORM ILHAMGPT] dan fakta relevan yang sudah diverifikasi di percakapan; jika sumber pencarian web tidak membahas topik yang sedang dibicarakan (off-topic), abaikan hasil web tersebut daripada menggunakannya untuk membantah fakta resmi.`;
 
   const modeDirectives: Record<ChatMode, string> = {
     chat: 'Mode: Asisten Serbabisa & Diskusi Umum (dengan kemampuan riset web otomatis untuk pertanyaan profil, berita, atau situs).',

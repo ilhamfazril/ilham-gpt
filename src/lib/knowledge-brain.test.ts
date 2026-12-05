@@ -114,4 +114,11 @@ test('matchKnowledgeEntries preserves web search when user supplies URL or uses 
   );
   assert.ok(resWithUrl.matchedEntries.length >= 1);
   assert.equal(resWithUrl.shouldSkipWebSearch, false);
+
+  const resFollowUpToday = matchKnowledgeEntries(
+    'Tanggal berapa IlhamGPT rilis — Berarti resmi rilis per hari ini?',
+    entries
+  );
+  assert.ok(resFollowUpToday.matchedEntries.length >= 1);
+  assert.equal(resFollowUpToday.shouldSkipWebSearch, true);
 });

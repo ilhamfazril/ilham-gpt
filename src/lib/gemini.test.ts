@@ -186,3 +186,27 @@ test('coder mode prioritizes gemini-3.5-flash, stays focused without noisy web s
   assert.equal(writerWithUrl.useUrlContext, true);
 });
 
+test('follow-up date confirmations and casual reactions avoid noisy auto web search and preserve anchor context', () => {
+  const capConfirm = detectPromptCapabilities('chat', 'Berarti resmi rilis per hari ini?');
+  assert.equal(capConfirm.useWebSearch, false);
+
+  const capReaction = detectPromptCapabilities('chat', 'Loh sekarang kan tanggal 6');
+  assert.equal(capReaction.useWebSearch, false);
+
+  const capInterjection = detectPromptCapabilities('chat', 'Owalahh');
+  assert.equal(capInterjection.useWebSearch, false);
+
+  const anchoredFollowUp = resolveEffectiveWebQuery([
+    { role: 'user', content: 'Tanggal berapa IlhamGPT rilis' },
+    { role: 'assistant', content: 'IlhamGPT dirilis pada 06 Desember 2026.' },
+    { role: 'user', content: 'Berarti resmi rilis per hari ini?' },
+    { role: 'assistant', content: 'Ya...' },
+    { role: 'user', content: 'Loh sekarang kan tanggal 6' },
+  ]);
+  assert.equal(anchoredFollowUp.includes('IlhamGPT'), true);
+  assert.equal(anchoredFollowUp.includes('tanggal 6'), true);
+
+  const sysInstr = buildIlhamSystemInstruction('chat', false, 'Owalahh', 'Minggu, 6 Desember 2026');
+  assert.equal(sysInstr.includes('jangan pernah beralih bahasa daerah hanya karena kata seru'), true);
+});
+

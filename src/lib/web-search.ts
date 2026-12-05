@@ -555,6 +555,54 @@ const STOPWORDS_ID = new Set([
   'terkini',
   'hari',
   'sekarang',
+  'tanggal',
+  'bulan',
+  'tahun',
+  'minggu',
+  'resmi',
+  'rilis',
+  'per',
+  'berarti',
+  'jadi',
+  'loh',
+  'lho',
+  'kok',
+  'kan',
+  'emang',
+  'memang',
+  'bukannya',
+  'bukankah',
+  'terus',
+  'lalu',
+  'padahal',
+  'owalah',
+  'owalahh',
+  'oalah',
+  'oalahh',
+  'wkwk',
+  'wkwkwk',
+  'haha',
+  'dong',
+  'sih',
+  'nih',
+  'aja',
+  'saja',
+  'iya',
+  'tidak',
+  'bukan',
+  'nggak',
+  'gak',
+  'anjir',
+  'anjrit',
+  'bjir',
+  'njir',
+  'bangsat',
+  'bgst',
+  'goblok',
+  'tolol',
+  'kampret',
+  'jancok',
+  'sialan',
   'cari',
   'carikan',
   'tolong',
@@ -567,13 +615,32 @@ const STOPWORDS_ID = new Set([
   'google',
 ]);
 
+const CONVERSATIONAL_SLANG_INTERJECTIONS = new Set([
+  'anjing',
+  'anjg',
+  'asu',
+  'babi',
+  'monyet',
+]);
+
 export function extractSignificantTerms(query: string): string[] {
-  return query
+  const tokens = query
     .toLowerCase()
     .replace(/https?:\/\/[^\s]+/g, ' ')
     .replace(/[^a-z0-9\s]/g, ' ')
     .split(/\s+/)
     .filter((w) => w.length >= 3 && !STOPWORDS_ID.has(w));
+
+  const looksLikeActualAnimalOrBiologyQuery =
+    /\b(hewan|binatang|ras|peliharaan|kucing|gigit|rabies|jenis|penyakit|perawatan|makanan)\b/i.test(
+      query
+    );
+
+  if (looksLikeActualAnimalOrBiologyQuery) {
+    return tokens;
+  }
+
+  return tokens.filter((w) => !CONVERSATIONAL_SLANG_INTERJECTIONS.has(w));
 }
 
 async function searchWikipediaLang(
@@ -581,8 +648,8 @@ async function searchWikipediaLang(
   lang: 'id' | 'en'
 ): Promise<WebSearchHit[]> {
   const terms = extractSignificantTerms(query);
-  const searchQuery = terms.length > 0 ? terms.join(' ') : query.trim();
-  if (!searchQuery) return [];
+  if (terms.length === 0) return [];
+  const searchQuery = terms.join(' ');
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 4000);
@@ -639,8 +706,8 @@ async function searchWikipediaLang(
 
 async function searchGoogleNews(query: string): Promise<WebSearchHit[]> {
   const terms = extractSignificantTerms(query);
-  const searchQuery = terms.length > 0 ? terms.join(' ') : query.trim();
-  if (!searchQuery) return [];
+  if (terms.length === 0) return [];
+  const searchQuery = terms.join(' ');
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 4500);
@@ -657,7 +724,17 @@ async function searchGoogleNews(query: string): Promise<WebSearchHit[]> {
     });
     if (!res.ok) return [];
     const xml = await res.text();
-    return parseGoogleNewsRss(xml, 5);
+    const parsed = parseGoogleNewsRss(xml, 6);
+
+    // Filter out off-topic RSS hits that don't actually mention the query terms
+    const minRequired = terms.length >= 2 ? 2 : 1;
+    return parsed
+      .filter((item) => {
+        const hay = `${item.title} ${item.snippet}`.toLowerCase();
+        const matches = terms.filter((t) => hay.includes(t)).length;
+        return matches >= minRequired;
+      })
+      .slice(0, 5);
   } catch {
     return [];
   } finally {
@@ -676,10 +753,10 @@ export function formatWebResearchContext(hits: WebSearchHit[]): string {
   return `[HASIL PENELUSURAN WEB REAL-TIME]
 ATURAN KETAT AKURASI (WAJIB DIPATUHI):
 1. Baca seluruh isi "Konten Sumber Lengkap" di bawah ini dari awal sampai akhir dengan teliti.
-2. Gunakan HANYA fakta yang tertulis secara eksplisit di dalam sumber di bawah ini (abaikan klaim lama di riwayat obrolan jika bertentangan dengan fakta sumber terbaru).
+2. Saring relevansi terlebih dahulu: gunakan HANYA sumber yang BENAR-BENAR membahas topik atau subjek yang ditanyakan pengguna. Jika ada sumber hasil pencarian yang melenceng (off-topic), ABAIKAN sumber tersebut dan JANGAN pernah menggunakannya untuk membantah fakta pada [OTAK / KAMUS RESMI PLATFORM ILHAMGPT] atau alur percakapan sebelumnya.
 3. DILARANG KERAS mengarang, menebak, atau mengisi detail yang tidak tertulis (seperti nama sekolah, universitas, jurusan, tahun, pekerjaan, organisasi, atau biodata) dari ingatan umum.
-4. Anda HANYA diperbolehkan meminta maaf / menyatakan belum mengetahui jika detail spesifik yang ditanyakan pengguna memang benar-benar TIDAK tercantum pada sumber di bawah ini, lalu sebutkan hanya fakta yang benar-benar ada.
-5. Cantumkan rujukan sumber secara jelas.
+4. Anda HANYA diperbolehkan menyatakan belum mengetahui jika detail eksternal yang ditanyakan memang tidak tercantum baik di [OTAK / KAMUS RESMI PLATFORM ILHAMGPT], riwayat fakta percakapan, maupun sumber web yang relevan.
+5. Cantumkan rujukan hanya untuk sumber yang benar-benar relevan.
 
 ${blocks.join('\n\n---\n\n')}`;
 }

@@ -310,7 +310,7 @@ export function matchKnowledgeEntries(
       promptText
     );
   const asksLiveExternalNews =
-    /\b(berita|terbaru|hari ini|cuaca|kurs|harga|skor|cari di google|telusuri)\b/i.test(
+    /\b(berita|berita terbaru|cuaca|kurs|harga|skor|hasil pertandingan|cari di google|telusuri|cek internet)\b/i.test(
       promptText
     );
 
@@ -342,7 +342,7 @@ export function formatKnowledgeContextForPrompt(
   return [
     '[OTAK / KAMUS RESMI PLATFORM ILHAMGPT]',
     'Data berikut berasal dari basis pengetahuan resmi yang dikelola langsung oleh administrator IlhamGPT.',
-    'ATURAN WAJIB: Jawablah pertanyaan pengguna dengan berpedoman pada fakta resmi di bawah ini terlebih dahulu secara jelas, lengkap, dan jujur. Jangan mengarang atau mengubah tanggal, nama, maupun tautan di luar yang tertulis di bawah ini. Sumber resmi dari platform IlhamGPT akan otomatis dicantumkan pada tautan sumber di bawah jawaban.',
+    'ATURAN WAJIB: Jawablah pertanyaan pengguna dengan berpedoman pada fakta resmi di bawah ini terlebih dahulu secara jelas, lengkap, dan jujur. Jika pengguna mengonfirmasi atau menanyakan hubungan tanggal rilis dengan "hari ini" atau tanggal kalender saat ini, cocokkan tanggal rilis di bawah ini dengan tanggal WIB aktual pada Konteks Waktu Aktual dan jawab konsisten (ya/tidak dengan alasan tepat). Jangan mengarang atau mengubah tanggal, nama, maupun tautan di luar yang tertulis di bawah ini. Jangan menuliskan tag "[OTAK / KAMUS RESMI PLATFORM ILHAMGPT]" mentah-mentah ke dalam jawaban—sampaikan saja informasinya secara alami karena tautan Sumber Resmi Platform IlhamGPT otomatis ditampilkan di bawah jawaban.',
     blocks.join('\n\n'),
   ].join('\n');
 }

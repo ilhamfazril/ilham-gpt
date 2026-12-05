@@ -7,6 +7,7 @@ import {
   classifyGeminiError,
   detectPromptCapabilities,
   getGeminiClient,
+  isCasualInterjectionOrFollowUpConfirmation,
   parseGeminiApiKeys,
   resolveEffectiveWebQuery,
   resolveThinkingLevelForModel,
@@ -125,7 +126,13 @@ export async function POST(req: NextRequest) {
 
     const lastUserPrompt =
       [...rawMessages].reverse().find((m) => m.role === 'user')?.content ?? '';
-    const effectiveWebQuery = resolveEffectiveWebQuery(rawMessages) || lastUserPrompt;
+    const isCasualInterjection =
+      !Boolean(body.webSearch) &&
+      mode !== 'research' &&
+      isCasualInterjectionOrFollowUpConfirmation(lastUserPrompt);
+    const effectiveWebQuery = isCasualInterjection
+      ? lastUserPrompt
+      : resolveEffectiveWebQuery(rawMessages) || lastUserPrompt;
 
     const { useWebSearch: detectedWebSearch, useUrlContext } = detectPromptCapabilities(
       mode,
@@ -139,10 +146,12 @@ export async function POST(req: NextRequest) {
         )
       : getFallbackDefaultKnowledgeEntries();
 
-    const knowledgeMatch = matchKnowledgeEntries(effectiveWebQuery, activeKnowledge, {
-      mode,
-      explicitWebSearch: Boolean(body.webSearch),
-    });
+    const knowledgeMatch = isCasualInterjection
+      ? { matchedEntries: [], shouldSkipWebSearch: true, officialSource: null }
+      : matchKnowledgeEntries(effectiveWebQuery, activeKnowledge, {
+          mode,
+          explicitWebSearch: Boolean(body.webSearch),
+        });
     const knowledgeContext = formatKnowledgeContextForPrompt(knowledgeMatch.matchedEntries);
     const useWebSearch = knowledgeMatch.shouldSkipWebSearch ? false : detectedWebSearch;
 
