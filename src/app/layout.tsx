@@ -1,5 +1,9 @@
 import type { Metadata, Viewport } from 'next';
 import { DM_Sans, JetBrains_Mono, Plus_Jakarta_Sans } from 'next/font/google';
+import {
+  extractGoogleVerificationCode,
+  resolvePublicSiteUrl,
+} from '@/lib/site-url';
 import './globals.css';
 
 export const viewport: Viewport = {
@@ -29,7 +33,8 @@ const jetbrainsMono = JetBrains_Mono({
   display: 'swap',
 });
 
-const appUrl = process.env.APP_URL || 'http://localhost:3000';
+const appUrl = resolvePublicSiteUrl();
+const googleVerification = extractGoogleVerificationCode();
 const siteTitle = 'IlhamGPT – Platform AI & Analisis Data Canggih Indonesia';
 const siteDescription =
   'Platform kecerdasan buatan berbahasa Indonesia yang menguasai bahasa daerah Nusantara dan global, dilengkapi analisis data interaktif dan riset web real-time.';
@@ -41,6 +46,7 @@ export const metadata: Metadata = {
     template: '%s | IlhamGPT',
   },
   description: siteDescription,
+  applicationName: 'IlhamGPT',
   keywords: [
     'IlhamGPT',
     'AI Indonesia',
@@ -52,6 +58,17 @@ export const metadata: Metadata = {
   alternates: {
     canonical: '/',
   },
+  manifest: '/manifest.webmanifest',
+  icons: {
+    icon: [
+      { url: '/favicon.ico', sizes: 'any' },
+      { url: '/favicon-48x48.png', type: 'image/png', sizes: '48x48' },
+      { url: '/favicon-96x96.png', type: 'image/png', sizes: '96x96' },
+      { url: '/icon-192.png', type: 'image/png', sizes: '192x192' },
+    ],
+    shortcut: ['/favicon.ico'],
+    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
+  },
   openGraph: {
     type: 'website',
     locale: 'id_ID',
@@ -59,22 +76,42 @@ export const metadata: Metadata = {
     title: siteTitle,
     description: siteDescription,
     url: '/',
+    images: [
+      {
+        url: '/og-image.png',
+        width: 1200,
+        height: 630,
+        alt: 'IlhamGPT – Platform AI & Analisis Data Indonesia',
+      },
+    ],
   },
   twitter: {
     card: 'summary_large_image',
     title: siteTitle,
     description: siteDescription,
+    images: ['/og-image.png'],
   },
   robots: {
     index: true,
     follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      'max-image-preview': 'large',
+      'max-snippet': -1,
+    },
   },
+  verification: googleVerification
+    ? { google: googleVerification }
+    : undefined,
 };
 
 const jsonLdData = {
   '@context': 'https://schema.org',
   '@type': 'WebApplication',
   name: 'IlhamGPT',
+  url: appUrl,
+  image: `${appUrl}/icon-512.png`,
   softwareVersion: '1.0',
   datePublished: '2026-12-06',
   author: {
