@@ -34,7 +34,8 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 const appUrl = resolvePublicSiteUrl();
-const googleVerification = extractGoogleVerificationCode();
+const googleVerification =
+  extractGoogleVerificationCode() ?? 'CqvVeN5z9r74LNAy2gJu8OOkAVFk7_ZyNdrIgx14gck';
 const siteTitle = 'IlhamGPT – Platform AI & Analisis Data Canggih Indonesia';
 const siteDescription =
   'Platform kecerdasan buatan berbahasa Indonesia yang menguasai bahasa daerah Nusantara dan global, dilengkapi analisis data interaktif dan riset web real-time.';
