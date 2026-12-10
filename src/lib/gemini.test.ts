@@ -208,5 +208,14 @@ test('follow-up date confirmations and casual reactions avoid noisy auto web sea
 
   const sysInstr = buildIlhamSystemInstruction('chat', false, 'Owalahh', 'Minggu, 6 Desember 2026');
   assert.equal(sysInstr.includes('jangan pernah beralih bahasa daerah hanya karena kata seru'), true);
+
+  const anchoredDirectoryFollowUp = resolveEffectiveWebQuery([
+    { role: 'user', content: 'Siapa Rizky?' },
+    { role: 'assistant', content: 'Rizky adalah pelajar di SMPN 16 Cimahi.' },
+    { role: 'user', content: 'IG-nya apa?' },
+  ]);
+  assert.equal(anchoredDirectoryFollowUp.includes('Rizky'), true);
+  assert.equal(anchoredDirectoryFollowUp.includes('IG-nya'), true);
 });
+
 

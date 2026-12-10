@@ -16,8 +16,13 @@ import {
 import {
   formatKnowledgeContextForPrompt,
   getFallbackDefaultKnowledgeEntries,
+  isPlatformOrCreatorQuery,
   matchKnowledgeEntries,
 } from '@/lib/knowledge-brain';
+import {
+  isExplicitDirectoryMention,
+  lookupIlhamDirectory,
+} from '@/lib/ilham-directory';
 import type { ChatMode, ChatSource, ReasoningDepth } from '@/lib/types';
 import { runServerWebResearch, type WebSearchHit } from '@/lib/web-search';
 
@@ -140,11 +145,34 @@ export async function POST(req: NextRequest) {
       Boolean(body.webSearch)
     );
 
-    const activeKnowledge = isDatabaseConfigured()
-      ? await listKnowledgeEntries({ activeOnly: true }).catch(() =>
-          getFallbackDefaultKnowledgeEntries()
-        )
-      : getFallbackDefaultKnowledgeEntries();
+    const explicitDirectoryMention = isExplicitDirectoryMention(effectiveWebQuery);
+    const shouldSkipDirectoryForCorePlatform =
+      isPlatformOrCreatorQuery(effectiveWebQuery) && !explicitDirectoryMention;
+
+    const [activeKnowledge, directoryLookup] = await Promise.all([
+      isDatabaseConfigured()
+        ? listKnowledgeEntries({ activeOnly: true }).catch(() =>
+            getFallbackDefaultKnowledgeEntries()
+          )
+        : Promise.resolve(getFallbackDefaultKnowledgeEntries()),
+      isCasualInterjection || shouldSkipDirectoryForCorePlatform
+        ? Promise.resolve({
+            consulted: false,
+            explicitDirectoryQuery: explicitDirectoryMention,
+            isListingQuery: false,
+            matchedProfiles: [],
+            totalDirectoryProfiles: 0,
+            shouldSkipWebSearch: false,
+            sources: [],
+            contextText: '',
+            failed: false,
+          })
+        : lookupIlhamDirectory({
+            promptText: effectiveWebQuery,
+            mode,
+            explicitWebSearch: Boolean(body.webSearch),
+          }),
+    ]);
 
     const knowledgeMatch = isCasualInterjection
       ? { matchedEntries: [], shouldSkipWebSearch: true, officialSource: null }
@@ -153,7 +181,16 @@ export async function POST(req: NextRequest) {
           explicitWebSearch: Boolean(body.webSearch),
         });
     const knowledgeContext = formatKnowledgeContextForPrompt(knowledgeMatch.matchedEntries);
-    const useWebSearch = knowledgeMatch.shouldSkipWebSearch ? false : detectedWebSearch;
+    const directoryContext =
+      knowledgeMatch.matchedEntries.length > 0 &&
+      directoryLookup.matchedProfiles.length === 0 &&
+      !explicitDirectoryMention
+        ? ''
+        : directoryLookup.contextText;
+    const useWebSearch =
+      knowledgeMatch.shouldSkipWebSearch || directoryLookup.shouldSkipWebSearch
+        ? false
+        : detectedWebSearch;
 
     const buildContents = (extraContext = '') =>
       rawMessages.slice(-16).map((msg, idx, arr) => {
@@ -168,7 +205,12 @@ export async function POST(req: NextRequest) {
             : msg.content;
 
         if (isLastUser) {
-          const prefixes = [knowledgeContext, datasetContext, extraContext].filter(Boolean);
+          const prefixes = [
+            knowledgeContext,
+            directoryContext,
+            datasetContext,
+            extraContext,
+          ].filter(Boolean);
           parts.push({
             text:
               prefixes.length > 0
@@ -384,6 +426,9 @@ export async function POST(req: NextRequest) {
         const sourceMap = new Map<string, ChatSource>();
         if (knowledgeMatch.officialSource) {
           sourceMap.set(knowledgeMatch.officialSource.uri, knowledgeMatch.officialSource);
+        }
+        for (const dirSrc of directoryLookup.sources) {
+          sourceMap.set(dirSrc.uri, dirSrc);
         }
         for (const src of fallbackSources) {
           sourceMap.set(src.uri, src);

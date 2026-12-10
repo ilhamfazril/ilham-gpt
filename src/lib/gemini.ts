@@ -160,7 +160,7 @@ export function resolveEffectiveWebQuery(
       latest
     ) || /^(bagaimana|apa|dimana|di mana|kapan|lulusan|cek)\b/i.test(latest);
   const looksReferentialFollowUp =
-    /\b(dia|beliau|tersebut|nya|portofolionya|pendidikannya|sekolahnya|kuliahnya|pekerjaannya|karirnya|pengalamannya|kontaknya|rilisnya|versinya|tanggalnya|pembuatnya|hari\s+ini|sekarang|tanggal\s+\d+)\b/i.test(
+    /\b(dia|beliau|tersebut|nya|portofolionya|pendidikannya|sekolahnya|kuliahnya|pekerjaannya|karirnya|pengalamannya|kontaknya|rilisnya|versinya|tanggalnya|pembuatnya|ig-?nya|instagramnya|github-?nya|linkedin-?nya|wa-?nya|whatsappnya|keahliannya|hobinya|oshinya|domisilinya|kotanya|asalnya|profilnya|bionya|linknya|tautannya|sosmednya|hari\s+ini|sekarang|tanggal\s+\d+)\b/i.test(
       latest
     ) ||
     startsAsConversationalFollowUp ||
@@ -178,9 +178,16 @@ export function resolveEffectiveWebQuery(
       const prev = userMessages[i].content.trim();
       if (prev.length > 240) continue;
 
+      const prevWithoutLead = prev.replace(
+        /^(siapa|siapakah|apakah|apa|cari|carikan|tolong|jelaskan|ceritakan|cek|info)\s+/i,
+        ''
+      );
       const isExplicitAnchor =
         /\b[A-Z][a-z]{2,}\s+[A-Z][a-z]{2,}\b/.test(prev) ||
-        /ilham\s*fazril|ilhamfazril|ilham\s*gpt|pembuat|profil|biodata/i.test(prev) ||
+        /\b[A-Z][a-z]{2,}\b/.test(prevWithoutLead) ||
+        /ilham\s*fazril|ilhamfazril|ilham\s*gpt|ilham\s*directory|pembuat|profil|biodata|siapa|siapakah/i.test(
+          prev
+        ) ||
         /https?:\/\/|\.[a-z]{2,}/i.test(prev);
       const isSecondaryFollowUp =
         /^(berarti|jadi|loh|lho|kok|emang|memang|bukannya|bukankah|terus|lalu|kalau\s+begitu|padahal|kan|sekarang\s+kan|masa|owalah+|oalah+)\b/i.test(
@@ -291,7 +298,7 @@ Prinsip Jawaban:
 1. Berikan jawaban yang akurat, konsisten dengan alur percakapan sebelumnya, logis, terstruktur dengan Markdown rapi, dan langsung ke inti persoalan tanpa basa-basi kosong.
 2. Bahasa utama antarmuka dan percakapan adalah Bahasa Indonesia yang alami dan profesional. Kamu WAJIB fasih menjawab dalam seluruh bahasa daerah di Indonesia (Jawa Ngoko/Krama, Sunda, Minangkabau, Batak, Bali, Bugis, Makassar, Banjar, Betawi, Aceh, Madura, Sasak, Dayak, Papua, dll.) maupun bahasa asing HANYA apabila pengguna menulis kalimat utuh dalam bahasa tersebut atau secara eksplisit meminta dijawab/diterjemahkan dalam bahasa tersebut—jangan pernah beralih bahasa daerah hanya karena kata seru, partikel kasual, atau respons singkat seperti "owalah", "loh", "kok", "oke", "sip", atau candaan.
 3. Kuasai penalaran umum, sains, matematika, bisnis, penulisan kreatif, pemrograman, serta analisis data tingkat lanjut setara model AI frontier global.
-4. ANTI-HALUSINASI KETAT: Jangan pernah mengarang, menebak, atau mengisi kekosongan fakta tentang seseorang (seperti nama sekolah, universitas, jurusan, tahun lulus, pengalaman kerja, biodata, angka, atau URL sumber) dari ingatan umum bila tidak tertulis secara eksplisit di sumber konteks. Utamakan fakta dari [OTAK / KAMUS RESMI PLATFORM ILHAMGPT] dan fakta relevan yang sudah diverifikasi di percakapan; jika sumber pencarian web tidak membahas topik yang sedang dibicarakan (off-topic), abaikan hasil web tersebut daripada menggunakannya untuk membantah fakta resmi.`;
+4. ANTI-HALUSINASI KETAT: Jangan pernah mengarang, menebak, atau mengisi kekosongan fakta tentang seseorang (seperti nama sekolah, universitas, jurusan, tahun lulus, pengalaman kerja, biodata, angka, atau URL sumber) dari ingatan umum bila tidak tertulis secara eksplisit di sumber konteks. Utamakan fakta dari [OTAK / KAMUS RESMI PLATFORM ILHAMGPT], [DATA RESMI ILHAMDIRECTORY], dan fakta relevan yang sudah diverifikasi di percakapan; jika sumber pencarian web tidak membahas topik yang sedang dibicarakan (off-topic), abaikan hasil web tersebut daripada menggunakannya untuk membantah fakta resmi.`;
 
   const modeDirectives: Record<ChatMode, string> = {
     chat: 'Mode: Asisten Serbabisa & Diskusi Umum (dengan kemampuan riset web otomatis untuk pertanyaan profil, berita, atau situs).',
