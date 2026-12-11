@@ -16,6 +16,17 @@ export function formatChartNumber(n: number): string {
   return new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 }).format(n);
 }
 
+export function formatChartValueWithUnit(value: number, unit?: string, exact = false): string {
+  const numStr = exact
+    ? new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 }).format(value)
+    : formatChartNumber(value);
+  const cleanUnit = unit?.trim() ?? '';
+  if (!cleanUnit) return numStr;
+  if (/^(rp|idr)$/i.test(cleanUnit)) return `Rp ${numStr}`;
+  if (cleanUnit === '%') return `${numStr}%`;
+  return `${numStr} ${cleanUnit}`;
+}
+
 export function escapeXml(value: string): string {
   return value
     .replace(/&/g, '&amp;')
@@ -51,10 +62,9 @@ export function buildStandaloneChartSvg(
   const peakIdx = data.findIndex((d) => d.value === maxDataVal);
   const totalSigned = data.reduce((acc, d) => acc + d.value, 0);
   const avgVal = data.length > 0 ? totalSigned / data.length : 0;
-  const unitSuffix = spec.unit ? ` ${spec.unit}` : '';
   const kpiY = hasSubtitle ? 78 : 58;
   const kpiText = escapeXml(
-    `Total: ${formatChartNumber(totalSigned)}${unitSuffix}   ·   Rata-rata: ${formatChartNumber(avgVal)}${unitSuffix}   ·   Tertinggi: ${data[peakIdx]?.label ?? '-'} (${formatChartNumber(maxDataVal)})`
+    `Total: ${formatChartValueWithUnit(totalSigned, spec.unit)}   ·   Rata-rata: ${formatChartValueWithUnit(avgVal, spec.unit)}   ·   Tertinggi: ${data[peakIdx]?.label ?? '-'} (${formatChartValueWithUnit(maxDataVal, spec.unit)})`
   );
   const chartStartY = kpiY + 26;
 
@@ -92,7 +102,7 @@ export function buildStandaloneChartSvg(
         const share = ((Math.max(0, item.value) / totalVal) * 100).toFixed(1);
         const label = escapeXml(truncateLabel(item.label, 24));
         const valText = escapeXml(
-          `${formatChartNumber(item.value)}${spec.unit ? ` ${spec.unit}` : ''} (${share}%)`
+          `${formatChartValueWithUnit(item.value, spec.unit)} (${share}%)`
         );
         return `
   <rect x="${legendX}" y="${y - 10}" width="11" height="11" rx="2.5" fill="${color}" />

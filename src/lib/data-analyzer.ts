@@ -339,6 +339,7 @@ function buildTimeSeriesFromDates(
 
   datedRows.sort((a, b) => a.date.getTime() - b.date.getTime());
   const minDateMs = datedRows[0].date.getTime();
+  const maxDateMs = datedRows[datedRows.length - 1].date.getTime();
 
   const buckets = new Map<
     string,
@@ -363,9 +364,15 @@ function buildTimeSeriesFromDates(
       const dayOffset = Math.floor((date.getTime() - minDateMs) / 86_400_000);
       const weekIdx = Math.floor(dayOffset / 7);
       const weekStart = new Date(minDateMs + weekIdx * 7 * 86_400_000);
-      const weekEnd = new Date(minDateMs + (weekIdx * 7 + 6) * 86_400_000);
+      const weekEnd = new Date(Math.min(maxDateMs, minDateMs + (weekIdx * 7 + 6) * 86_400_000));
       key = `w_${weekIdx}`;
-      label = `Mgg ${weekIdx + 1} (${weekStart.getUTCDate()}-${weekEnd.getUTCDate()} ${SHORT_MONTH_LABELS[weekEnd.getUTCMonth()]})`;
+      const startMonth = SHORT_MONTH_LABELS[weekStart.getUTCMonth()];
+      const endMonth = SHORT_MONTH_LABELS[weekEnd.getUTCMonth()];
+      const rangeText =
+        startMonth === endMonth
+          ? `${weekStart.getUTCDate()}-${weekEnd.getUTCDate()} ${endMonth}`
+          : `${weekStart.getUTCDate()} ${startMonth}-${weekEnd.getUTCDate()} ${endMonth}`;
+      label = `Mgg ${weekIdx + 1} (${rangeText})`;
       sortKey = weekIdx;
     } else {
       const y = date.getUTCFullYear();
@@ -397,6 +404,16 @@ function buildTimeSeriesFromDates(
         ? Number((b.sum / Math.max(1, b.count)).toFixed(2))
         : Number(b.sum.toFixed(2)),
   }));
+}
+
+export function isMonetaryColumnName(name: string): boolean {
+  const n = normalizeColToken(name);
+  if (/\b(qty|kuantitas|unit|pcs|porsi|jumlah terjual|jumlah beli)\b/.test(n)) {
+    return false;
+  }
+  return /\b(pendapatan|omzet|omset|revenue|total harga|total bayar|total penjualan|grand total|subtotal|pemasukan|penjualan|sales|nilai transaksi|nominal|amount|harga|price|profit|laba|biaya|pengeluaran|gaji)\b/.test(
+    n
+  );
 }
 
 export function buildChartSeries(
@@ -592,9 +609,10 @@ export function parseRowsToDataset(
       recommendedChart = {
         title: `Tren ${periodLabel} ${valueCol.name}`,
         subtitle: `Agregasi ${periodLabel.toLowerCase()} dari ${cleanRows.length.toLocaleString('id-ID')} baris data`,
-        chartType: data.length >= 4 ? 'area' : 'bar',
+        chartType: data.length >= 7 ? 'area' : 'bar',
         xLabel: `${dateCol.name} (${periodLabel})`,
         yLabel: valueCol.name,
+        unit: isMonetaryColumnName(valueCol.name) ? 'Rp' : undefined,
         data,
       };
     }
@@ -610,6 +628,7 @@ export function parseRowsToDataset(
         chartType: 'bar',
         xLabel: bestDimCol.name,
         yLabel: valueCol.name,
+        unit: isMonetaryColumnName(valueCol.name) ? 'Rp' : undefined,
         data,
       };
     }
@@ -795,6 +814,7 @@ function buildTimeBreakdownLines(
     { label: string; sortKey: number; count: number; primarySum: number; qtySum: number }
   >();
 
+  const maxMs = lastDate.getTime();
   for (const { date, row } of dated) {
     const pVal = primaryCol ? toFiniteNumber(row[primaryCol]) ?? 0 : 0;
     const qVal = qtyCol ? toFiniteNumber(row[qtyCol]) ?? 0 : 0;
@@ -816,7 +836,7 @@ function buildTimeBreakdownLines(
 
     const weekIdx = Math.floor((date.getTime() - minMs) / (7 * 86_400_000));
     const wStart = new Date(minMs + weekIdx * 7 * 86_400_000);
-    const wEnd = new Date(minMs + (weekIdx * 7 + 6) * 86_400_000);
+    const wEnd = new Date(Math.min(maxMs, minMs + (weekIdx * 7 + 6) * 86_400_000));
     const wLabel = `Minggu ${weekIdx + 1} (${formatUtcDayLabel(wStart)} - ${formatUtcDayLabel(wEnd)})`;
     const wEntry = weekBuckets.get(weekIdx) ?? {
       label: wLabel,
@@ -865,7 +885,7 @@ function buildTimeBreakdownLines(
     .map(([, w]) => w);
   if (weeks.length > 0) {
     lines.push(
-      `Rekap Mingguan Eksak (${metricName || 'Transaksi'}):\n` +
+      `Rekap Mingguan Eksak (${weeks.length} minggu penuh termasuk sisa akhir bulan — ${metricName || 'Transaksi'}):\n` +
         weeks.map((w) => `  - ${w.label}: ${formatMetricTail(w)}`).join('\n')
     );
   }
@@ -1015,7 +1035,7 @@ export function buildDatasetPromptContext(
   return [
     `KONTEKS DATASET AKTIF: "${dataset.name}"`,
     `Total baris penuh yang dihitung eksak: ${rows.length} (dari ${dataset.rowCount} baris di file), Total kolom: ${dataset.columns.length}`,
-    `ATURAN AKURASI MUTLAK: Seluruh angka agregasi di bawah ini dihitung secara deterministik 100% akurat dari SELURUH ${rows.length} baris data. Gunakan angka-angka eksak di bawah ini apa adanya saat menjawab pertanyaan (total, rata-rata, ranking terlaris, rekap mingguan/bulanan, maupun JSON ilham-canvas). DILARANG KERAS menebak, membagi rata angka total antar item, atau menghitung ulang hanya dari 6 baris contoh di bawah.`,
+    `ATURAN AKURASI MUTLAK: Seluruh angka agregasi di bawah ini dihitung secara deterministik 100% akurat dari SELURUH ${rows.length} baris data. Gunakan angka-angka eksak di bawah ini apa adanya saat menjawab pertanyaan (total, rata-rata, ranking terlaris, rekap mingguan/bulanan, maupun JSON ilham-canvas). DILARANG KERAS menebak, membagi rata angka total antar item, membuang minggu terakhir (seperti Minggu 5 pada bulan 29-31 hari), atau menghitung ulang hanya dari 6 baris contoh di bawah.`,
     `Ringkasan statistik kolom:\n${colLines.join('\n')}`,
     aggregationSections.length > 0
       ? `HASIL AGREGASI PENUH & BREAKDOWN EKSAK:\n${aggregationSections.join('\n\n')}`
@@ -1025,3 +1045,301 @@ export function buildDatasetPromptContext(
     .filter(Boolean)
     .join('\n\n');
 }
+
+function resolveMetricColumnForChart(
+  dataset: DatasetAnalysis,
+  chartText: string,
+  userPrompt: string
+): { column: ColumnStat | undefined; aggregation: 'sum' | 'avg' | 'count' } {
+  const numericCols = dataset.columns.filter((c) => c.type === 'numeric');
+  const primaryMetric = pickPrimaryMetricColumn(dataset.columns);
+  const qtyCol = pickQuantityColumn(dataset.columns, primaryMetric?.name);
+  const combined = `${chartText} ${userPrompt}`.toLowerCase();
+
+  const aggregation: 'sum' | 'avg' | 'count' = /\b(rata-rata|rerata|average|avg|mean)\b/i.test(
+    chartText
+  )
+    ? 'avg'
+    : /\b(frekuensi|jumlah transaksi|banyak transaksi)\b/i.test(chartText) && !primaryMetric
+      ? 'count'
+      : 'sum';
+
+  // Exact match by explicit numeric column name in chart yLabel or title
+  for (const col of numericCols) {
+    const token = normalizeColToken(col.name);
+    if (token.length >= 2 && normalizeColToken(chartText).includes(token)) {
+      return { column: col, aggregation };
+    }
+  }
+
+  // Prefer quantity column if chart specifically focuses on qty/unit/porsi without monetary keywords
+  const mentionsQty = /\b(qty|kuantitas|unit|porsi|pcs|terjual)\b/i.test(chartText);
+  const mentionsMoney = /\b(pendapatan|omzet|omset|revenue|rupiah|rp|penjualan|nilai|sales)\b/i.test(
+    chartText
+  );
+  if (qtyCol && mentionsQty && !mentionsMoney) {
+    return { column: qtyCol, aggregation };
+  }
+
+  if (qtyCol && !mentionsMoney && /\b(unit|qty|porsi)\b/i.test(userPrompt) && !/\b(pendapatan|omzet|rupiah)\b/i.test(combined)) {
+    return { column: qtyCol, aggregation };
+  }
+
+  return { column: primaryMetric ?? numericCols[0], aggregation };
+}
+
+export function reconcileChartWithDataset(
+  chart: ChartSpec,
+  dataset: DatasetAnalysis | null | undefined,
+  userPrompt = ''
+): ChartSpec {
+  if (!dataset || dataset.allRows.length === 0) {
+    return chart;
+  }
+
+  const rows = dataset.allRows;
+  const dateCol = pickDateColumn(dataset.columns);
+  const dimCols = pickDimensionColumns(dataset.columns);
+  const chartText = [chart.title, chart.subtitle, chart.xLabel, chart.yLabel]
+    .filter(Boolean)
+    .join(' ');
+  const labelBlob = chart.data.map((d) => d.label).join(' ');
+  const combinedChartAndPrompt = `${chartText} ${labelBlob} ${userPrompt}`;
+
+  const { column: metricCol, aggregation } = resolveMetricColumnForChart(
+    dataset,
+    `${chart.yLabel ?? ''} ${chart.title} ${chart.subtitle ?? ''}`,
+    userPrompt
+  );
+
+  // 1. Check if chart represents a categorical dimension from dataset (check label value overlap first)
+  let bestDim: ColumnStat | undefined;
+  let bestDimScore = 0;
+
+  for (const dim of dimCols) {
+    const valSet = new Set<string>();
+    for (const r of rows) {
+      const v = r[dim.name];
+      if (v !== null && v !== undefined && String(v).trim() !== '') {
+        valSet.add(String(v).trim().toLowerCase());
+      }
+    }
+    let overlap = 0;
+    for (const pt of chart.data) {
+      if (valSet.has(pt.label.trim().toLowerCase())) {
+        overlap += 1;
+      }
+    }
+    const colToken = normalizeColToken(dim.name);
+    const titleHit =
+      normalizeColToken(chart.xLabel ?? '').includes(colToken) ||
+      normalizeColToken(chart.title).includes(colToken)
+        ? 3
+        : 0;
+    const score = overlap * 4 + titleHit;
+    if (score > bestDimScore && (overlap >= 2 || titleHit > 0)) {
+      bestDimScore = score;
+      bestDim = dim;
+    }
+  }
+
+  // 2. Check if chart represents a time trend (weeks / months / days)
+  const looksWeekly = /\b(minggu|mingguan|mgg|weekly|week)\b/i.test(`${chartText} ${labelBlob}`);
+  const looksMonthly = /\b(bulan|bulanan|monthly|month|jan|feb|mar|apr|mei|jun|jul|agu|sep|okt|nov|des)\b/i.test(
+    `${chartText} ${labelBlob}`
+  );
+  const looksDaily = /\b(hari|harian|tanggal|tgl|daily|day|\d{4}-\d{2}-\d{2})\b/i.test(
+    `${chartText} ${labelBlob}`
+  );
+  const promptAsksWeekly = /\b(minggu|mingguan|per minggu|weekly)\b/i.test(userPrompt);
+  const isTimeChart =
+    Boolean(dateCol) &&
+    bestDimScore < 8 &&
+    (looksWeekly ||
+      looksDaily ||
+      (looksMonthly && !bestDim) ||
+      /\b(tren|trend|periode|waktu)\b/i.test(chartText) ||
+      promptAsksWeekly);
+
+  if (dateCol && isTimeChart && (metricCol || aggregation === 'count')) {
+    const allowSerial = looksLikeDateColumnName(dateCol.name);
+    const parsedDates = rows
+      .map((r) => parseFlexibleDate(r[dateCol.name], allowSerial))
+      .filter((d): d is Date => d !== null);
+    const spanDays =
+      parsedDates.length >= 2
+        ? (Math.max(...parsedDates.map((d) => d.getTime())) -
+            Math.min(...parsedDates.map((d) => d.getTime()))) /
+          86_400_000
+        : 0;
+
+    const granularity: TimeGranularity =
+      looksWeekly || promptAsksWeekly
+        ? 'week'
+        : looksMonthly && !looksDaily
+          ? 'month'
+          : looksDaily
+            ? 'day'
+            : spanDays > 120
+              ? 'month'
+              : spanDays > 16
+                ? 'week'
+                : 'day';
+
+    const valueColName = metricCol?.name ?? dateCol.name;
+    const exactSeries = buildChartSeries(
+      rows,
+      dateCol.name,
+      valueColName,
+      metricCol ? aggregation : 'count',
+      { maxPoints: 14, timeGranularity: granularity }
+    );
+
+    if (exactSeries.length > 0) {
+      const periodWord =
+        granularity === 'month' ? 'Bulanan' : granularity === 'week' ? 'Mingguan' : 'Harian';
+      const inferredUnit =
+        metricCol && isMonetaryColumnName(metricCol.name)
+          ? 'Rp'
+          : chart.unit || (qtyColMatchUnit(metricCol?.name) ? 'unit' : undefined);
+      return {
+        ...chart,
+        subtitle: `Agregasi ${periodWord.toLowerCase()} eksak dari ${rows.length.toLocaleString('id-ID')} baris data`,
+        chartType: chart.chartType === 'donut' ? 'bar' : chart.chartType,
+        xLabel: chart.xLabel || `${dateCol.name} (${periodWord})`,
+        yLabel: chart.yLabel || valueColName,
+        unit: inferredUnit,
+        data: exactSeries,
+      };
+    }
+  }
+
+  // 3. Reconcile categorical dimension chart against full dataset
+  if (bestDim && (metricCol || aggregation === 'count')) {
+    const valueColName = metricCol?.name ?? bestDim.name;
+    const exactSeries = buildChartSeries(
+      rows,
+      bestDim.name,
+      valueColName,
+      metricCol ? aggregation : 'count',
+      { maxPoints: 12, sort: 'desc' }
+    );
+    if (exactSeries.length > 0) {
+      const inferredUnit =
+        metricCol && isMonetaryColumnName(metricCol.name)
+          ? 'Rp'
+          : chart.unit || (qtyColMatchUnit(metricCol?.name) ? 'unit' : undefined);
+      return {
+        ...chart,
+        subtitle: `Dihitung eksak dari seluruh ${rows.length.toLocaleString('id-ID')} baris data`,
+        xLabel: chart.xLabel || bestDim.name,
+        yLabel: chart.yLabel || valueColName,
+        unit: inferredUnit,
+        data: exactSeries,
+      };
+    }
+  }
+
+  // Fallback check if combined prompt mentions a specific dimension column even without label overlap
+  if (!isTimeChart && dimCols.length > 0 && metricCol) {
+    const matchedByPrompt = dimCols.find((d) =>
+      normalizeColToken(combinedChartAndPrompt).includes(normalizeColToken(d.name))
+    );
+    if (matchedByPrompt) {
+      const exactSeries = buildChartSeries(
+        rows,
+        matchedByPrompt.name,
+        metricCol.name,
+        aggregation,
+        { maxPoints: 12, sort: 'desc' }
+      );
+      if (exactSeries.length > 0) {
+        return {
+          ...chart,
+          subtitle: `Dihitung eksak dari seluruh ${rows.length.toLocaleString('id-ID')} baris data`,
+          xLabel: matchedByPrompt.name,
+          yLabel: metricCol.name,
+          unit: isMonetaryColumnName(metricCol.name) ? 'Rp' : chart.unit,
+          data: exactSeries,
+        };
+      }
+    }
+  }
+
+  return chart;
+}
+
+function qtyColMatchUnit(name?: string): boolean {
+  if (!name) return false;
+  return scoreQuantityColumnName(name) > 0;
+}
+
+export function buildDatasetChartForPrompt(
+  dataset: DatasetAnalysis,
+  userPrompt = ''
+): ChartSpec | undefined {
+  if (!dataset || dataset.allRows.length === 0) return dataset?.recommendedChart;
+
+  const lower = userPrompt.toLowerCase();
+  const primaryMetric = pickPrimaryMetricColumn(dataset.columns);
+  const qtyCol = pickQuantityColumn(dataset.columns, primaryMetric?.name);
+  const dateCol = pickDateColumn(dataset.columns);
+  const dimCols = pickDimensionColumns(dataset.columns);
+
+  const prefersQty =
+    Boolean(qtyCol) &&
+    /\b(qty|kuantitas|terlaris|paling laku|terbanyak|unit|porsi|item terjual)\b/i.test(lower) &&
+    !/\b(pendapatan|omzet|omset|rupiah|rp|revenue|minggu|mingguan|bulan|bulanan|tren)\b/i.test(
+      lower
+    );
+  const metricCol = prefersQty ? qtyCol : primaryMetric ?? qtyCol;
+
+  const wantsWeekly = /\b(minggu|mingguan|per minggu|weekly)\b/i.test(lower);
+  const wantsMonthly = /\b(bulan|bulanan|per bulan|monthly)\b/i.test(lower);
+  const wantsDaily = /\b(hari|harian|per hari|daily)\b/i.test(lower);
+
+  if (dateCol && metricCol && (wantsWeekly || wantsMonthly || wantsDaily)) {
+    const granularity: TimeGranularity = wantsWeekly ? 'week' : wantsMonthly ? 'month' : 'day';
+    const data = buildChartSeries(dataset.allRows, dateCol.name, metricCol.name, 'sum', {
+      maxPoints: 14,
+      timeGranularity: granularity,
+    });
+    if (data.length > 0) {
+      const periodLabel =
+        granularity === 'week' ? 'Mingguan' : granularity === 'month' ? 'Bulanan' : 'Harian';
+      return {
+        title: `Tren ${periodLabel} ${metricCol.name}`,
+        subtitle: `Agregasi ${periodLabel.toLowerCase()} eksak dari ${dataset.rowCount.toLocaleString('id-ID')} baris data`,
+        chartType: data.length >= 7 ? 'area' : 'bar',
+        xLabel: `${dateCol.name} (${periodLabel})`,
+        yLabel: metricCol.name,
+        unit: isMonetaryColumnName(metricCol.name) ? 'Rp' : qtyColMatchUnit(metricCol.name) ? 'unit' : undefined,
+        data,
+      };
+    }
+  }
+
+  const matchedDim = dimCols.find((d) =>
+    normalizeColToken(lower).includes(normalizeColToken(d.name))
+  );
+  if (matchedDim && metricCol) {
+    const data = buildChartSeries(dataset.allRows, matchedDim.name, metricCol.name, 'sum', {
+      maxPoints: 12,
+      sort: 'desc',
+    });
+    if (data.length > 0) {
+      return {
+        title: `Peringkat ${metricCol.name} per ${matchedDim.name}`,
+        subtitle: `Dihitung eksak dari seluruh ${dataset.rowCount.toLocaleString('id-ID')} baris data`,
+        chartType: 'bar',
+        xLabel: matchedDim.name,
+        yLabel: metricCol.name,
+        unit: isMonetaryColumnName(metricCol.name) ? 'Rp' : qtyColMatchUnit(metricCol.name) ? 'unit' : undefined,
+        data,
+      };
+    }
+  }
+
+  return dataset.recommendedChart;
+}
+

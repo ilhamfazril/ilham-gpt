@@ -1,7 +1,11 @@
 'use client';
 
 import { useId, useState } from 'react';
-import { CHART_PALETTE, formatChartNumber } from '@/lib/chart-export';
+import {
+  CHART_PALETTE,
+  formatChartNumber,
+  formatChartValueWithUnit,
+} from '@/lib/chart-export';
 import type { ChartKind, ChartSpec } from '@/lib/types';
 
 interface ChartRendererProps {
@@ -12,10 +16,6 @@ interface ChartRendererProps {
 
 const PALETTE = CHART_PALETTE;
 const formatNumber = formatChartNumber;
-
-function formatExactNumber(n: number): string {
-  return new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 }).format(n);
-}
 
 export function ChartRenderer({ spec, overrideType, svgId }: ChartRendererProps) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
@@ -38,7 +38,8 @@ export function ChartRenderer({ spec, overrideType, svgId }: ChartRendererProps)
   const totalSigned = data.reduce((acc, d) => acc + d.value, 0);
   const avgVal = totalSigned / data.length;
   const totalVal = sumPositive || 1;
-  const unitSuffix = spec.unit ? ` ${spec.unit}` : '';
+  const fmtMetric = (v: number) => formatChartValueWithUnit(v, spec.unit, false);
+  const fmtExactMetric = (v: number) => formatChartValueWithUnit(v, spec.unit, true);
 
   const maxVal = Math.max(maxDataVal * 1.12, 1);
   const minVal = Math.min(0, minDataVal);
@@ -49,24 +50,22 @@ export function ChartRenderer({ spec, overrideType, svgId }: ChartRendererProps)
       <div className="min-w-0">
         <p className="text-[11px] text-slate-500 dark:text-[#9aa0a6]">Total</p>
         <p className="mt-0.5 truncate font-mono text-sm font-semibold text-[#1f1f1f] tabular-nums dark:text-[#e3e3e3]">
-          {formatNumber(totalSigned)}
-          {unitSuffix}
+          {fmtMetric(totalSigned)}
         </p>
       </div>
       <div className="min-w-0">
         <p className="text-[11px] text-slate-500 dark:text-[#9aa0a6]">Rata-rata</p>
         <p className="mt-0.5 truncate font-mono text-sm font-semibold text-[#1f1f1f] tabular-nums dark:text-[#e3e3e3]">
-          {formatNumber(avgVal)}
-          {unitSuffix}
+          {fmtMetric(avgVal)}
         </p>
       </div>
       <div className="min-w-0">
         <p className="text-[11px] text-slate-500 dark:text-[#9aa0a6]">Tertinggi</p>
         <p
           className="mt-0.5 truncate font-mono text-sm font-semibold text-[#0f9d58] tabular-nums dark:text-[#34d399]"
-          title={`${data[peakIdx]?.label}: ${formatExactNumber(maxDataVal)}${unitSuffix}`}
+          title={`${data[peakIdx]?.label}: ${fmtExactMetric(maxDataVal)}`}
         >
-          {data[peakIdx]?.label} ({formatNumber(maxDataVal)})
+          {data[peakIdx]?.label}
         </p>
       </div>
     </div>
@@ -173,8 +172,7 @@ export function ChartRenderer({ spec, overrideType, svgId }: ChartRendererProps)
                       </span>
                     </div>
                     <span className="shrink-0 font-mono tabular-nums text-slate-600 dark:text-[#9aa0a6]">
-                      {formatNumber(item.value)}
-                      {unitSuffix} ({share}%)
+                      {fmtMetric(item.value)} ({share}%)
                     </span>
                   </div>
                   <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-slate-200/70 dark:bg-[#2e3033]">
@@ -237,8 +235,7 @@ export function ChartRenderer({ spec, overrideType, svgId }: ChartRendererProps)
               {activePoint.label}
             </p>
             <p className="mt-0.5 font-mono text-sm font-semibold text-[#1a73e8] tabular-nums dark:text-[#8ab4f8]">
-              {formatExactNumber(activePoint.value)}
-              {unitSuffix}
+              {fmtExactMetric(activePoint.value)}
             </p>
             <p className="text-[11px] text-slate-500 tabular-nums dark:text-[#9aa0a6]">
               Kontribusi {activeSharePct}% dari total
@@ -321,7 +318,7 @@ export function ChartRenderer({ spec, overrideType, svgId }: ChartRendererProps)
               const labelX = x + barW / 2;
               const labelY = height - padBottom + 14;
               const shortLabel =
-                item.label.length > 16 ? `${item.label.slice(0, 15)}…` : item.label;
+                item.label.length > 20 ? `${item.label.slice(0, 19)}…` : item.label;
 
               return (
                 <g
@@ -416,7 +413,7 @@ export function ChartRenderer({ spec, overrideType, svgId }: ChartRendererProps)
                 const showXLabel = data.length <= 10 || idx % 2 === 0 || idx === data.length - 1;
                 const labelY = height - padBottom + 14;
                 const shortLabel =
-                  item.label.length > 14 ? `${item.label.slice(0, 13)}…` : item.label;
+                  item.label.length > 20 ? `${item.label.slice(0, 19)}…` : item.label;
 
                 return (
                   <g
@@ -483,7 +480,7 @@ export function ChartRenderer({ spec, overrideType, svgId }: ChartRendererProps)
         </span>
         <span className="font-mono font-medium text-[#1f1f1f] tabular-nums dark:text-[#e3e3e3]">
           {activePoint
-            ? `${formatExactNumber(activePoint.value)}${unitSuffix}`
+            ? fmtExactMetric(activePoint.value)
             : `${data.length} titik data`}
         </span>
       </div>

@@ -331,7 +331,7 @@ Aturan Wajib Mutlak AI Coding:
   if (promptWantsCanvas(mode, hasDataset, promptText)) {
     parts.push(`Protokol Panel Canvas Interaktif:
 Jika respons menghasilkan visualisasi grafik/perbandingan angka, tabel Excel baru, perapian/pengurutan dataset terlampir, cuplikan kode substansial (>8 baris), atau dokumen/laporan terstruktur, sertakan TEPAT SATU blok fenced code \`\`\`ilham-canvas di paling akhir jawaban berisi JSON valid:
-- Grafik: {"kind":"chart","title":"Judul","summary":"1 kalimat insight","chart":{"title":"Judul","subtitle":"Keterangan","chartType":"bar","xLabel":"Kategori","yLabel":"Nilai","unit":"Rp","data":[{"label":"A","value":120}]}} (chartType: bar|line|area|donut, maks 12 titik)
+- Grafik: {"kind":"chart","title":"Judul","summary":"1 kalimat insight","chart":{"title":"Judul","subtitle":"Keterangan","chartType":"bar","xLabel":"Kategori","yLabel":"Nilai","unit":"Rp","data":[{"label":"A","value":120}]}} (chartType: bar|line|area|donut; gunakan "bar" atau "area" untuk tren mingguan/bulanan/harian—JANGAN pakai "donut" untuk tren waktu; maks 14 titik)
 - Tabel Baru (Excel/PDF/CSV): {"kind":"table","title":"Judul Tabel","summary":"Ringkasan singkat","table":{"columns":["Kolom1","Kolom2"],"rows":[{"Kolom1":"Isi","Kolom2":100}]}}
 - Rapikan / Sortir Dataset Terlampir: {"kind":"table_transform","title":"Judul","summary":"Apa yang dirapikan","transform":{"trimWhitespace":true,"dropEmptyRows":true,"dedupe":true,"sortBy":{"column":"NamaKolom","direction":"asc"},"filterContains":{"column":"NamaKolom","value":"teks"}}} (opsional sortBy/filterContains sesuai permintaan)
 - Kode: {"kind":"code","title":"Judul","summary":"Fungsi singkat","code":{"language":"sql","content":"SELECT ..."}}
@@ -341,10 +341,10 @@ Jangan sebut kata "ilham-canvas" di teks biasa.`);
 
   if (hasDataset) {
     parts.push(`Aturan Wajib Analisis Dataset Akurat (Nol Halusinasi Angka):
-1. Seluruh angka total, rata-rata, ranking per kategori/menu, serta rekap harian/mingguan/bulanan pada bagian HASIL AGREGASI PENUH & BREAKDOWN EKSAK dihitung secara deterministik dari seluruh baris file. WAJIB gunakan angka-angka eksak tersebut apa adanya—DILARANG mengira-ngira, menaksir, atau membagi rata nilai antar kategori/minggu.
+1. Seluruh angka total, rata-rata, ranking per kategori/menu, serta rekap harian/mingguan/bulanan pada bagian HASIL AGREGASI PENUH & BREAKDOWN EKSAK dihitung secara deterministik dari seluruh baris file. WAJIB gunakan seluruh angka dan seluruh periode/minggu eksak tersebut apa adanya—DILARANG mengira-ngira, membagi rata nilai, atau membuang minggu terakhir (misalnya Minggu 5 tanggal 29–31 harus tetap dihitung dan ditulis agar jumlah mingguan sama persis dengan total keseluruhan).
 2. Jelaskan terlebih dahulu hasil analisis, angka total, peringkat terlaris, dan insight penting dengan bahasa yang rapi dan jelas di ruang Chat sebelum menyertakan blok ilham-canvas.
-3. Jangan pernah menuliskan kalimat seperti "Panel Canvas sudah saya buka otomatis" karena pengguna membuka Panel Canvas secara manual lewat tombol di bawah jawaban.
-4. Bila membuat grafik (ilham-canvas kind "chart"), gunakan angka eksak yang sesuai dengan pertanyaan pengguna (urutkan kronologis untuk tren mingguan/bulanan/harian, atau urutkan tertinggi ke terendah untuk peringkat menu/kategori).`);
+3. Jangan pernah menuliskan kalimat seperti "Panel Canvas sudah saya buka otomatis" karena pengguna membuka Panel Canvas secara manual lewat tombol di bawah jawaban atau tombol atas setelah chat selesai.
+4. Bila membuat grafik (ilham-canvas kind "chart"), salin lengkap seluruh titik minggu/bulan/kategori dari HASIL AGREGASI PENUH & BREAKDOWN EKSAK tanpa memotong 1 titik pun.`);
   }
 
   return parts.join('\n\n');

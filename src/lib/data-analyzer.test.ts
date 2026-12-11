@@ -177,3 +177,54 @@ test('parseRowsToDataset & buildDatasetPromptContext compute exact totals across
   assert.equal(context.includes('Rekap Bulanan Eksak'), true);
 });
 
+test('reconcileChartWithDataset restores partial final Week 5 and overrides incomplete AI chart numbers deterministically', async () => {
+  const { parseRowsToDataset, reconcileChartWithDataset } = await import('./data-analyzer');
+  const { formatChartValueWithUnit } = await import('./chart-export');
+
+  // Simulate 30-day November dataset (150 rows -> 5 weeks including 29-30 Nov)
+  const rows: Record<string, unknown>[] = [];
+  let exactTotal = 0;
+  for (let i = 0; i < 150; i++) {
+    const day = (i % 30) + 1;
+    const rev = day >= 29 ? 500000 : 385000;
+    exactTotal += rev;
+    rows.push({
+      tanggal: `2026-11-${String(day).padStart(2, '0')}`,
+      menu: i % 2 === 0 ? 'Kopi Susu' : 'Matcha',
+      qty: 2,
+      total_pendapatan: rev,
+    });
+  }
+
+  const ds = parseRowsToDataset('penjualan-kedai.csv', rows);
+  // Simulate Gemini dropping Week 5 and mistakenly picking donut chart
+  const flawedAiChart = {
+    title: 'Tren Pendapatan Mingguan',
+    chartType: 'donut' as const,
+    xLabel: 'Minggu',
+    yLabel: 'total_pendapatan',
+    data: [
+      { label: 'Minggu 1', value: 14000000 },
+      { label: 'Minggu 2', value: 13000000 },
+      { label: 'Minggu 3', value: 13000000 },
+      { label: 'Minggu 4', value: 15000000 },
+    ],
+  };
+
+  const reconciled = reconcileChartWithDataset(
+    flawedAiChart,
+    ds,
+    'Buatkan grafik penjualan per minggu'
+  );
+
+  // Must restore all 5 weeks, convert donut -> bar, attach Rp unit, and match 100% of dataset total!
+  assert.equal(reconciled.data.length, 5);
+  assert.equal(reconciled.data[4].label, 'Mgg 5 (29-30 Nov)');
+  assert.equal(reconciled.chartType, 'bar');
+  assert.equal(reconciled.unit, 'Rp');
+  const sumReconciled = reconciled.data.reduce((a, p) => a + p.value, 0);
+  assert.equal(sumReconciled, exactTotal);
+  assert.equal(formatChartValueWithUnit(60700000, 'Rp'), 'Rp 60.7Jt');
+});
+
+

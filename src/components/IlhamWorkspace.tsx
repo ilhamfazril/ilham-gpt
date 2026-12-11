@@ -40,10 +40,12 @@ import {
   pickBestAudioRecorderMimeType,
 } from '@/lib/audio-utils';
 import {
+  buildDatasetChartForPrompt,
   buildDatasetPromptContext,
   parseCsvText,
   parseJsonText,
   parseRowsToDataset,
+  reconcileChartWithDataset,
 } from '@/lib/data-analyzer';
 import {
   applyTableTransform,
@@ -621,34 +623,8 @@ export function IlhamWorkspace() {
       if (mode !== 'writer') {
         setMode('analyst');
       }
-      setActiveCanvas(
-        mode === 'writer'
-          ? {
-              id: `canvas_${Date.now()}`,
-              kind: 'table',
-              title: parsed.name,
-              table: {
-                columns: parsed.columns.map((c) => c.name),
-                rows: parsed.allRows.slice(0, 500),
-              },
-            }
-          : parsed.recommendedChart
-            ? {
-                id: `canvas_${Date.now()}`,
-                kind: 'chart',
-                title: parsed.name,
-                chart: parsed.recommendedChart,
-              }
-            : {
-                id: `canvas_${Date.now()}`,
-                kind: 'table',
-                title: parsed.name,
-                table: {
-                  columns: parsed.columns.map((c) => c.name),
-                  rows: parsed.allRows.slice(0, 500),
-                },
-              }
-      );
+      setActiveCanvas(null);
+      setCanvasOpen(false);
       return;
     }
 
@@ -666,34 +642,8 @@ export function IlhamWorkspace() {
         if (mode !== 'writer') {
           setMode('analyst');
         }
-        setActiveCanvas(
-          mode === 'writer'
-            ? {
-                id: `canvas_${Date.now()}`,
-                kind: 'table',
-                title: parsed.name,
-                table: {
-                  columns: parsed.columns.map((c) => c.name),
-                  rows: parsed.allRows.slice(0, 500),
-                },
-              }
-            : parsed.recommendedChart
-              ? {
-                  id: `canvas_${Date.now()}`,
-                  kind: 'chart',
-                  title: parsed.name,
-                  chart: parsed.recommendedChart,
-                }
-              : {
-                  id: `canvas_${Date.now()}`,
-                  kind: 'table',
-                  title: parsed.name,
-                  table: {
-                    columns: parsed.columns.map((c) => c.name),
-                    rows: parsed.allRows.slice(0, 500),
-                  },
-                }
-        );
+        setActiveCanvas(null);
+        setCanvasOpen(false);
       }
       return;
     }
@@ -706,26 +656,8 @@ export function IlhamWorkspace() {
         if (mode !== 'writer') {
           setMode('analyst');
         }
-        setActiveCanvas(
-          mode === 'writer'
-            ? {
-                id: `canvas_${Date.now()}`,
-                kind: 'table',
-                title: parsed.name,
-                table: {
-                  columns: parsed.columns.map((c) => c.name),
-                  rows: parsed.allRows.slice(0, 500),
-                },
-              }
-            : parsed.recommendedChart
-              ? {
-                  id: `canvas_${Date.now()}`,
-                  kind: 'chart',
-                  title: parsed.name,
-                  chart: parsed.recommendedChart,
-                }
-              : null
-        );
+        setActiveCanvas(null);
+        setCanvasOpen(false);
       } catch {
         setTextFileContext({ name: file.name, content: text.slice(0, 14000) });
       }
@@ -1069,6 +1001,39 @@ export function IlhamWorkspace() {
           rows: transformed.rows.slice(0, 500),
         },
       };
+    } else if (
+      resolvedFinalCanvas?.kind === 'chart' &&
+      resolvedFinalCanvas.chart &&
+      effectiveDataset &&
+      effectiveDataset.allRows.length > 0
+    ) {
+      const exactChart = reconcileChartWithDataset(
+        resolvedFinalCanvas.chart,
+        effectiveDataset,
+        prompt
+      );
+      resolvedFinalCanvas = {
+        ...resolvedFinalCanvas,
+        chart: exactChart,
+      };
+    } else if (!resolvedFinalCanvas && effectiveDataset && !streamError && finalContent) {
+      const deterministicChart = buildDatasetChartForPrompt(effectiveDataset, prompt);
+      resolvedFinalCanvas = deterministicChart
+        ? {
+            id: `canvas_${Date.now()}`,
+            kind: 'chart',
+            title: deterministicChart.title || effectiveDataset.name,
+            chart: deterministicChart,
+          }
+        : {
+            id: `canvas_${Date.now()}`,
+            kind: 'table',
+            title: effectiveDataset.name,
+            table: {
+              columns: effectiveDataset.columns.map((c) => c.name),
+              rows: effectiveDataset.allRows.slice(0, 500),
+            },
+          };
     }
 
     setConversations((prev) =>
@@ -1992,21 +1957,28 @@ export function IlhamWorkspace() {
                 </button>
               )}
 
-              {(activeDataset || activeCanvas) && (
-                <button
-                  type="button"
-                  onClick={() => setCanvasOpen((v) => !v)}
-                  aria-label={canvasOpen ? 'Tutup Panel Canvas' : 'Buka Panel Canvas'}
-                  className="inline-flex h-8 sm:h-auto items-center gap-1.5 rounded-full border border-slate-200 bg-[#f8fafc] px-2.5 sm:px-3 py-1.5 text-xs font-medium text-[#1f1f1f] hover:border-[#1a73e8]/50 hover:bg-[#f0f4f9] dark:border-[#3c4043] dark:bg-[#1e1f20] dark:text-[#e3e3e3] dark:hover:bg-[#282a2c] whitespace-nowrap transition-colors"
-                >
-                  {canvasOpen ? (
-                    <PanelRightClose className="h-3.5 w-3.5 text-[#1a73e8] dark:text-[#8ab4f8]" />
-                  ) : (
-                    <PanelRightOpen className="h-3.5 w-3.5 text-[#1a73e8] dark:text-[#8ab4f8]" />
-                  )}
-                  <span>{canvasOpen ? 'Tutup Canvas' : 'Buka Canvas'}</span>
-                </button>
-              )}
+              {activeCanvas &&
+                activeMessages.some(
+                  (m) =>
+                    m.role === 'assistant' &&
+                    !m.isStreaming &&
+                    !m.error &&
+                    Boolean(m.content || m.canvas)
+                ) && (
+                  <button
+                    type="button"
+                    onClick={() => setCanvasOpen((v) => !v)}
+                    aria-label={canvasOpen ? 'Tutup Panel Canvas' : 'Buka Panel Canvas'}
+                    className="inline-flex h-8 sm:h-auto items-center gap-1.5 rounded-full border border-slate-200 bg-[#f8fafc] px-2.5 sm:px-3 py-1.5 text-xs font-medium text-[#1f1f1f] hover:border-[#1a73e8]/50 hover:bg-[#f0f4f9] dark:border-[#3c4043] dark:bg-[#1e1f20] dark:text-[#e3e3e3] dark:hover:bg-[#282a2c] whitespace-nowrap transition-colors"
+                  >
+                    {canvasOpen ? (
+                      <PanelRightClose className="h-3.5 w-3.5 text-[#1a73e8] dark:text-[#8ab4f8]" />
+                    ) : (
+                      <PanelRightOpen className="h-3.5 w-3.5 text-[#1a73e8] dark:text-[#8ab4f8]" />
+                    )}
+                    <span>{canvasOpen ? 'Tutup Canvas' : 'Buka Canvas'}</span>
+                  </button>
+                )}
 
               <GoogleSignInButton
                 user={user}
@@ -2298,33 +2270,23 @@ export function IlhamWorkspace() {
                   <div className="mb-2 flex flex-wrap items-center gap-2 border-b border-slate-200/80 pb-2 text-xs dark:border-[#2e3033]">
                     {activeDataset && (
                       <div className="flex w-full flex-col gap-2 rounded-xl border border-slate-200 bg-white p-2.5 text-[#1f1f1f] dark:border-[#3c4043] dark:bg-[#282a2c] dark:text-[#e3e3e3]">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <p className="truncate text-xs font-semibold">
                               File Data Siap: {activeDataset.name} ({activeDataset.rowCount.toLocaleString('id-ID')} baris · {activeDataset.columns.length} kolom)
                             </p>
                             <p className="text-[11px] text-slate-500 dark:text-[#9aa0a6]">
-                              Tanyakan di chat untuk melihat penjelasan dulu, atau tekan Buka Canvas untuk melihat grafik &amp; tabel.
+                              Kirim pertanyaan Anda di chat terlebih dahulu untuk melihat penjelasan lengkapnya.
                             </p>
                           </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => setCanvasOpen(true)}
-                              className="inline-flex items-center gap-1 rounded-lg bg-[#1a73e8]/10 px-2.5 py-1 text-xs font-medium text-[#1a73e8] hover:bg-[#1a73e8]/20 dark:bg-[#8ab4f8]/15 dark:text-[#8ab4f8]"
-                            >
-                              <PanelRightOpen className="h-3.5 w-3.5" />
-                              <span>Buka Canvas</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setActiveDataset(null)}
-                              aria-label="Hapus dataset aktif"
-                              className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-[#3c4043] dark:hover:text-white"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setActiveDataset(null)}
+                            aria-label="Hapus dataset aktif"
+                            className="shrink-0 rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-[#3c4043] dark:hover:text-white"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
                         </div>
 
                         {activeMessages.length === 0 && !isStreaming && (

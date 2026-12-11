@@ -54,16 +54,18 @@ export function CanvasPanel({
   const [chartTypeOverride, setChartTypeOverride] = useState<ChartKind | undefined>(
     undefined
   );
-
-  useEffect(() => {
-    setTab(defaultTab);
-    setChartTypeOverride(undefined);
-  }, [artifact?.id, defaultTab]);
   const [customLabelCol, setCustomLabelCol] = useState<string>('');
   const [customValueCol, setCustomValueCol] = useState<string>('');
   const [customAggregation, setCustomAggregation] = useState<'sum' | 'avg' | 'count'>('sum');
   const [customSort, setCustomSort] = useState<SeriesSortMode>('desc');
   const [customGranularity, setCustomGranularity] = useState<TimeGranularity>('week');
+
+  useEffect(() => {
+    setTab(defaultTab);
+    setChartTypeOverride(undefined);
+    setCustomLabelCol('');
+    setCustomValueCol('');
+  }, [artifact?.id, defaultTab]);
   const [tableSearch, setTableSearch] = useState('');
   const [sortCol, setSortCol] = useState<string>('');
   const [sortAsc, setSortAsc] = useState<boolean>(true);
