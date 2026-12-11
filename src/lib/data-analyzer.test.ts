@@ -78,3 +78,102 @@ test('formatDatasetAsCsv properly escapes quotes and commas', () => {
   );
   assert.equal(csv, 'nama,catatan\n"Produk A, Pro","Harga ""Promo"""');
 });
+
+test('toFiniteNumber and parseFlexibleDate handle Indonesian currencies, negatives, and date formats', async () => {
+  const { toFiniteNumber, parseFlexibleDate } = await import('./data-analyzer');
+
+  assert.equal(toFiniteNumber('Rp 1.500.000'), 1500000);
+  assert.equal(toFiniteNumber('IDR 250.000,-'), 250000);
+  assert.equal(toFiniteNumber('(12.500)'), -12500);
+  assert.equal(toFiniteNumber('$1,250.50'), 1250.5);
+
+  const iso = parseFlexibleDate('2026-12-06');
+  assert.ok(iso);
+  assert.equal(iso.toISOString().slice(0, 10), '2026-12-06');
+
+  const dmy = parseFlexibleDate('25/12/2026');
+  assert.ok(dmy);
+  assert.equal(dmy.toISOString().slice(0, 10), '2026-12-25');
+
+  const indo = parseFlexibleDate('6 Des 2026');
+  assert.ok(indo);
+  assert.equal(indo.toISOString().slice(0, 10), '2026-12-06');
+
+  // Excel serial 46000 -> 2025-12-09
+  const excel = parseFlexibleDate(46000, true);
+  assert.ok(excel);
+  assert.equal(excel.getUTCFullYear(), 2025);
+});
+
+test('parseRowsToDataset & buildDatasetPromptContext compute exact totals across >120 rows without averaging out', async () => {
+  const { parseRowsToDataset, buildDatasetPromptContext, buildChartSeries } = await import('./data-analyzer');
+
+  // 120 rows across 4 distinct weeks with non-uniform menu revenues & quantities
+  const rows: Record<string, unknown>[] = [];
+  let expectedTotalRevenue = 0;
+  let expectedKopiQty = 0;
+  let expectedKopiRev = 0;
+  const expectedWeeklyRev = [0, 0, 0, 0];
+
+  for (let i = 0; i < 120; i++) {
+    const day = (i % 28) + 1;
+    const weekIdx = Math.floor((day - 1) / 7);
+    const dateStr = `2026-11-${String(day).padStart(2, '0')}`;
+
+    const isKopi = i % 3 === 0;
+    const isMatcha = i % 3 === 1;
+    const menu = isKopi ? 'Kopi Aren' : isMatcha ? 'Matcha Latte' : 'Croissant';
+    const qty = isKopi ? 5 : isMatcha ? 2 : 1;
+    // Skew week 4 sharply upward so weeks are never flat/averaged
+    const multiplier = weekIdx === 3 ? 3 : weekIdx + 1;
+    const unitPrice = isKopi ? 25000 : isMatcha ? 32000 : 18000;
+    const total = qty * unitPrice * multiplier;
+
+    expectedTotalRevenue += total;
+    expectedWeeklyRev[weekIdx] += total;
+    if (isKopi) {
+      expectedKopiQty += qty;
+      expectedKopiRev += total;
+    }
+
+    rows.push({
+      tanggal: dateStr,
+      menu,
+      qty,
+      total_pendapatan: total,
+    });
+  }
+
+  const ds = parseRowsToDataset('penjualan-nov.csv', rows);
+  assert.equal(ds.rowCount, 120);
+  assert.equal(ds.allRows.length, 120);
+
+  const weeklySeries = buildChartSeries(ds.allRows, 'tanggal', 'total_pendapatan', 'sum', {
+    maxPoints: 10,
+    timeGranularity: 'week',
+  });
+  assert.equal(weeklySeries.length, 4);
+  assert.equal(weeklySeries[0].value, expectedWeeklyRev[0]);
+  assert.equal(weeklySeries[1].value, expectedWeeklyRev[1]);
+  assert.equal(weeklySeries[2].value, expectedWeeklyRev[2]);
+  assert.equal(weeklySeries[3].value, expectedWeeklyRev[3]);
+
+  const rankedMenuSeries = buildChartSeries(ds.allRows, 'menu', 'total_pendapatan', 'sum', {
+    maxPoints: 10,
+    sort: 'desc',
+  });
+  assert.equal(rankedMenuSeries[0].label, 'Kopi Aren');
+  assert.equal(rankedMenuSeries[0].value, expectedKopiRev);
+
+  const context = buildDatasetPromptContext(
+    ds,
+    'Berapa total pendapatan bulan ini dan menu Kopi Aren paling laku? Buatkan grafik mingguan'
+  );
+  const fmt = (n: number) => new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 }).format(n);
+  assert.equal(context.includes(fmt(expectedTotalRevenue)), true);
+  assert.equal(context.includes(`Kopi Aren (${fmt(expectedKopiQty)})`), true);
+  assert.equal(context.includes(fmt(expectedWeeklyRev[3])), true);
+  assert.equal(context.includes('Rekap Mingguan Eksak'), true);
+  assert.equal(context.includes('Rekap Bulanan Eksak'), true);
+});
+

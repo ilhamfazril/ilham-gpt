@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  ArrowLeft,
   ArrowUpDown,
   Check,
   Copy,
@@ -11,7 +12,13 @@ import { useEffect, useMemo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { buildStandaloneChartSvg, renderChartToPngBlob } from '@/lib/chart-export';
-import { buildChartSeries, formatDatasetAsCsv } from '@/lib/data-analyzer';
+import {
+  buildChartSeries,
+  formatDatasetAsCsv,
+  pickPrimaryMetricColumn,
+  type SeriesSortMode,
+  type TimeGranularity,
+} from '@/lib/data-analyzer';
 import {
   buildDocxBlob,
   buildPdfBlob,
@@ -54,37 +61,79 @@ export function CanvasPanel({
   }, [artifact?.id, defaultTab]);
   const [customLabelCol, setCustomLabelCol] = useState<string>('');
   const [customValueCol, setCustomValueCol] = useState<string>('');
+  const [customAggregation, setCustomAggregation] = useState<'sum' | 'avg' | 'count'>('sum');
+  const [customSort, setCustomSort] = useState<SeriesSortMode>('desc');
+  const [customGranularity, setCustomGranularity] = useState<TimeGranularity>('week');
   const [tableSearch, setTableSearch] = useState('');
   const [sortCol, setSortCol] = useState<string>('');
   const [sortAsc, setSortAsc] = useState<boolean>(true);
   const [copied, setCopied] = useState(false);
   const [exportingFormat, setExportingFormat] = useState<string | null>(null);
 
+  const selectedLabelStat = useMemo(
+    () => (dataset?.columns ?? []).find((c) => c.name === customLabelCol),
+    [dataset, customLabelCol]
+  );
+
   const activeChart = useMemo(() => {
     if (
       dataset &&
-      customLabelCol &&
-      customValueCol &&
+      (customLabelCol || customValueCol) &&
       dataset.allRows.length > 0
     ) {
-      const series = buildChartSeries(
-        dataset.allRows,
-        customLabelCol,
-        customValueCol,
-        'sum',
-        12
-      );
-      return {
-        title: `${customValueCol} berdasarkan ${customLabelCol}`,
-        subtitle: `Agregasi langsung dari ${dataset.name}`,
-        chartType: chartTypeOverride ?? 'bar',
-        xLabel: customLabelCol,
-        yLabel: customValueCol,
-        data: series,
-      };
+      const effectiveLabelCol =
+        customLabelCol ||
+        dataset.columns.find((c) => c.type === 'date')?.name ||
+        dataset.columns.find((c) => c.type !== 'numeric')?.name ||
+        dataset.columns[0]?.name ||
+        '';
+      const effectiveValueCol =
+        customValueCol ||
+        pickPrimaryMetricColumn(dataset.columns)?.name ||
+        dataset.columns.find((c) => c.type === 'numeric')?.name ||
+        effectiveLabelCol;
+
+      if (effectiveLabelCol && effectiveValueCol) {
+        const isDateAxis =
+          dataset.columns.find((c) => c.name === effectiveLabelCol)?.type === 'date';
+        const series = buildChartSeries(
+          dataset.allRows,
+          effectiveLabelCol,
+          effectiveValueCol,
+          customAggregation,
+          isDateAxis
+            ? { maxPoints: 14, timeGranularity: customGranularity }
+            : { maxPoints: 12, sort: customSort }
+        );
+        const aggText =
+          customAggregation === 'avg'
+            ? 'Rata-rata'
+            : customAggregation === 'count'
+              ? 'Frekuensi'
+              : 'Total';
+        return {
+          title: `${aggText} ${effectiveValueCol} per ${effectiveLabelCol}`,
+          subtitle: isDateAxis
+            ? `Agregasi ${customGranularity === 'month' ? 'bulanan' : customGranularity === 'week' ? 'mingguan' : 'harian'} dari ${dataset.rowCount.toLocaleString('id-ID')} baris`
+            : `Dihitung eksak dari ${dataset.rowCount.toLocaleString('id-ID')} baris (${dataset.name})`,
+          chartType: chartTypeOverride ?? (isDateAxis ? 'area' : 'bar'),
+          xLabel: effectiveLabelCol,
+          yLabel: effectiveValueCol,
+          data: series,
+        };
+      }
     }
     return artifact?.chart ?? dataset?.recommendedChart ?? null;
-  }, [artifact, dataset, customLabelCol, customValueCol, chartTypeOverride]);
+  }, [
+    artifact,
+    dataset,
+    customLabelCol,
+    customValueCol,
+    customAggregation,
+    customSort,
+    customGranularity,
+    chartTypeOverride,
+  ]);
 
   const tableColumns = useMemo(() => {
     if (artifact?.table?.columns?.length) return artifact.table.columns;
@@ -340,7 +389,16 @@ export function CanvasPanel({
           </h2>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Kembali ke Mode Chat"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-[#3c4043] dark:text-[#e3e3e3] dark:hover:bg-[#282a2c] transition-colors whitespace-nowrap"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Kembali ke Chat</span>
+          </button>
           <button
             type="button"
             onClick={onClose}
@@ -478,7 +536,7 @@ export function CanvasPanel({
                   </div>
                 </div>
 
-                {/* Custom Axis Switcher when Dataset is loaded */}
+                {/* Custom Axis, Aggregation, and Period Switcher when Dataset is loaded */}
                 {dataset && labelCols.length > 0 && numericCols.length > 0 && (
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <label className="flex flex-col gap-1 text-xs text-slate-600 dark:text-[#9aa0a6]">
@@ -511,6 +569,55 @@ export function CanvasPanel({
                         ))}
                       </select>
                     </label>
+                    {(customLabelCol || customValueCol) && (
+                      <>
+                        <label className="flex flex-col gap-1 text-xs text-slate-600 dark:text-[#9aa0a6]">
+                          <span>Perhitungan</span>
+                          <select
+                            value={customAggregation}
+                            onChange={(e) =>
+                              setCustomAggregation(e.target.value as 'sum' | 'avg' | 'count')
+                            }
+                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-[#1f1f1f] dark:border-[#3c4043] dark:bg-[#1e1f20] dark:text-[#e3e3e3]"
+                          >
+                            <option value="sum">Total (Jumlah)</option>
+                            <option value="avg">Rata-rata</option>
+                            <option value="count">Frekuensi Transaksi</option>
+                          </select>
+                        </label>
+                        {selectedLabelStat?.type === 'date' ? (
+                          <label className="flex flex-col gap-1 text-xs text-slate-600 dark:text-[#9aa0a6]">
+                            <span>Periode Tanggal</span>
+                            <select
+                              value={customGranularity}
+                              onChange={(e) =>
+                                setCustomGranularity(e.target.value as TimeGranularity)
+                              }
+                              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-[#1f1f1f] dark:border-[#3c4043] dark:bg-[#1e1f20] dark:text-[#e3e3e3]"
+                            >
+                              <option value="day">Harian</option>
+                              <option value="week">Mingguan</option>
+                              <option value="month">Bulanan</option>
+                            </select>
+                          </label>
+                        ) : (
+                          <label className="flex flex-col gap-1 text-xs text-slate-600 dark:text-[#9aa0a6]">
+                            <span>Urutan Data</span>
+                            <select
+                              value={customSort}
+                              onChange={(e) =>
+                                setCustomSort(e.target.value as SeriesSortMode)
+                              }
+                              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-[#1f1f1f] dark:border-[#3c4043] dark:bg-[#1e1f20] dark:text-[#e3e3e3]"
+                            >
+                              <option value="desc">Tertinggi ke Terendah</option>
+                              <option value="asc">Terendah ke Tertinggi</option>
+                              <option value="none">Urutan Asli File</option>
+                            </select>
+                          </label>
+                        )}
+                      </>
+                    )}
                   </div>
                 )}
 
@@ -525,7 +632,7 @@ export function CanvasPanel({
                 {numericCols.length > 0 && (
                   <div className="space-y-2.5">
                     <h4 className="text-xs font-medium text-slate-500 dark:text-[#9aa0a6]">
-                      Statistik Deskriptif Kolom Numerik
+                      Statistik Eksak Kolom Numerik ({dataset?.rowCount.toLocaleString('id-ID') ?? 0} baris)
                     </h4>
                     <div className="divide-y divide-slate-200 rounded-xl border border-slate-200 dark:divide-[#2e3033] dark:border-[#2e3033]">
                       {numericCols.slice(0, 6).map((col) => (
@@ -537,7 +644,7 @@ export function CanvasPanel({
                             {col.name}
                           </span>
                           <span className="font-mono text-slate-600 tabular-nums dark:text-[#9aa0a6]">
-                            Min {col.min?.toLocaleString('id-ID')} · Rata-rata{' '}
+                            Total {col.sum?.toLocaleString('id-ID')} · Rata-rata{' '}
                             {col.mean?.toLocaleString('id-ID')} · Maks{' '}
                             {col.max?.toLocaleString('id-ID')}
                           </span>

@@ -649,7 +649,6 @@ export function IlhamWorkspace() {
                 },
               }
       );
-      setCanvasOpen(true);
       return;
     }
 
@@ -695,7 +694,6 @@ export function IlhamWorkspace() {
                   },
                 }
         );
-        setCanvasOpen(true);
       }
       return;
     }
@@ -728,7 +726,6 @@ export function IlhamWorkspace() {
                 }
               : null
         );
-        setCanvasOpen(true);
       } catch {
         setTextFileContext({ name: file.name, content: text.slice(0, 14000) });
       }
@@ -1101,7 +1098,6 @@ export function IlhamWorkspace() {
 
     if (resolvedFinalCanvas) {
       setActiveCanvas(resolvedFinalCanvas);
-      setCanvasOpen(true);
     }
 
     // Persist to Cloud SQL if user is authenticated and no fatal error
@@ -1175,7 +1171,12 @@ export function IlhamWorkspace() {
   ) => {
     const rawPrompt = (promptOverride ?? inputText).trim();
     const prompt =
-      rawPrompt || (attachment || textFileContext ? 'Tolong analisis lampiran ini.' : '');
+      rawPrompt ||
+      (attachment || textFileContext
+        ? 'Tolong analisis lampiran ini secara lengkap.'
+        : (datasetOverride !== undefined ? datasetOverride : activeDataset)
+          ? 'Tolong analisis data ini secara lengkap: hitung total metrik utama, item atau kategori terlaris, serta tren waktunya dalam mode chat.'
+          : '');
     if (!prompt || isStreaming) return;
 
     void trackDeviceEvent('message', user ? () => user.getIdToken() : null);
@@ -1287,7 +1288,7 @@ export function IlhamWorkspace() {
     setTextFileContext(null);
 
     const combinedDatasetContext = [
-      effectiveDataset ? buildDatasetPromptContext(effectiveDataset) : '',
+      effectiveDataset ? buildDatasetPromptContext(effectiveDataset, prompt) : '',
       currentTextFile
         ? `ISI BERKAS "${currentTextFile.name}":\n${currentTextFile.content}`
         : '',
@@ -1397,7 +1398,7 @@ export function IlhamWorkspace() {
     );
 
     const combinedDatasetContext = activeDataset
-      ? buildDatasetPromptContext(activeDataset)
+      ? buildDatasetPromptContext(activeDataset, targetUserMsg.content)
       : '';
 
     const retryMeta: StoredAttachmentMeta | null = targetUserMsg.attachmentPreview
@@ -1467,7 +1468,7 @@ export function IlhamWorkspace() {
     );
 
     const combinedDatasetContext = activeDataset
-      ? buildDatasetPromptContext(activeDataset)
+      ? buildDatasetPromptContext(activeDataset, newContent)
       : '';
 
     const editedAttachment = resolveAttachmentFromMessage(msgs[userIdx]);
@@ -1996,14 +1997,14 @@ export function IlhamWorkspace() {
                   type="button"
                   onClick={() => setCanvasOpen((v) => !v)}
                   aria-label={canvasOpen ? 'Tutup Panel Canvas' : 'Buka Panel Canvas'}
-                  className="inline-flex h-8 sm:h-auto items-center gap-1.5 rounded-full border border-slate-200 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-[#1f1f1f] hover:bg-slate-50 dark:border-[#3c4043] dark:text-[#e3e3e3] dark:hover:bg-[#282a2c] whitespace-nowrap"
+                  className="inline-flex h-8 sm:h-auto items-center gap-1.5 rounded-full border border-slate-200 bg-[#f8fafc] px-2.5 sm:px-3 py-1.5 text-xs font-medium text-[#1f1f1f] hover:border-[#1a73e8]/50 hover:bg-[#f0f4f9] dark:border-[#3c4043] dark:bg-[#1e1f20] dark:text-[#e3e3e3] dark:hover:bg-[#282a2c] whitespace-nowrap transition-colors"
                 >
                   {canvasOpen ? (
                     <PanelRightClose className="h-3.5 w-3.5 text-[#1a73e8] dark:text-[#8ab4f8]" />
                   ) : (
                     <PanelRightOpen className="h-3.5 w-3.5 text-[#1a73e8] dark:text-[#8ab4f8]" />
                   )}
-                  <span className="hidden min-[440px]:inline">Canvas</span>
+                  <span>{canvasOpen ? 'Tutup Canvas' : 'Buka Canvas'}</span>
                 </button>
               )}
 
@@ -2135,6 +2136,7 @@ export function IlhamWorkspace() {
                   messages={activeMessages}
                   modeLabels={MODE_LABELS}
                   isStreaming={isStreaming}
+                  hasDataset={Boolean(activeDataset)}
                   onRetryMessage={handleRegenerateOrRetry}
                   onRegenerateMessage={handleRegenerateOrRetry}
                   onEditUserMessage={handleEditUserMessage}
@@ -2142,6 +2144,7 @@ export function IlhamWorkspace() {
                     setActiveCanvas(artifact);
                     setCanvasOpen(true);
                   }}
+                  onOpenDatasetCanvas={() => setCanvasOpen(true)}
                 />
               </>
             )}
@@ -2294,25 +2297,54 @@ export function IlhamWorkspace() {
                 {(activeDataset || attachment || textFileContext) && (
                   <div className="mb-2 flex flex-wrap items-center gap-2 border-b border-slate-200/80 pb-2 text-xs dark:border-[#2e3033]">
                     {activeDataset && (
-                      <div className="inline-flex items-center gap-2 rounded-lg bg-white px-2.5 py-1 text-[#1f1f1f] border border-slate-200 dark:bg-[#282a2c] dark:border-[#3c4043] dark:text-[#e3e3e3]">
-                        <span>
-                          Dataset: {activeDataset.name} ({activeDataset.rowCount} baris)
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setCanvasOpen(true)}
-                          className="text-[#1a73e8] hover:underline dark:text-[#8ab4f8]"
-                        >
-                          Lihat Canvas
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setActiveDataset(null)}
-                          aria-label="Hapus dataset aktif"
-                          className="text-slate-400 hover:text-slate-700 dark:hover:text-white"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
+                      <div className="flex w-full flex-col gap-2 rounded-xl border border-slate-200 bg-white p-2.5 text-[#1f1f1f] dark:border-[#3c4043] dark:bg-[#282a2c] dark:text-[#e3e3e3]">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-semibold">
+                              File Data Siap: {activeDataset.name} ({activeDataset.rowCount.toLocaleString('id-ID')} baris · {activeDataset.columns.length} kolom)
+                            </p>
+                            <p className="text-[11px] text-slate-500 dark:text-[#9aa0a6]">
+                              Tanyakan di chat untuk melihat penjelasan dulu, atau tekan Buka Canvas untuk melihat grafik &amp; tabel.
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setCanvasOpen(true)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#1a73e8]/10 px-2.5 py-1 text-xs font-medium text-[#1a73e8] hover:bg-[#1a73e8]/20 dark:bg-[#8ab4f8]/15 dark:text-[#8ab4f8]"
+                            >
+                              <PanelRightOpen className="h-3.5 w-3.5" />
+                              <span>Buka Canvas</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setActiveDataset(null)}
+                              aria-label="Hapus dataset aktif"
+                              className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-[#3c4043] dark:hover:text-white"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {activeMessages.length === 0 && !isStreaming && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {[
+                              'Ringkas total pendapatan & temuan utama',
+                              'Item atau menu apa yang paling laku?',
+                              'Buatkan grafik tren penjualan per minggu',
+                            ].map((quickPrompt) => (
+                              <button
+                                key={quickPrompt}
+                                type="button"
+                                onClick={() => sendMessage(quickPrompt, 'analyst', activeDataset)}
+                                className="rounded-lg border border-slate-200 bg-[#f8fafc] px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-[#1a73e8]/50 hover:bg-[#f0f4f9] dark:border-[#3c4043] dark:bg-[#1e1f20] dark:text-[#e3e3e3] dark:hover:bg-[#333538] transition-colors"
+                              >
+                                {quickPrompt}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -2546,7 +2578,12 @@ export function IlhamWorkspace() {
                     ) : (
                       <button
                         type="button"
-                        disabled={!inputText.trim() && !attachment && !textFileContext}
+                        disabled={
+                          !inputText.trim() &&
+                          !attachment &&
+                          !textFileContext &&
+                          !activeDataset
+                        }
                         onClick={() => sendMessage()}
                         aria-label="Kirim pesan"
                         className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#1a73e8] text-white hover:bg-[#1557b0] disabled:bg-slate-300/80 disabled:text-slate-500 dark:bg-[#8ab4f8] dark:text-[#131314] dark:disabled:bg-[#282a2c] dark:disabled:text-[#5f6368] transition-colors"

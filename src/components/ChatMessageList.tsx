@@ -1,16 +1,20 @@
 'use client';
 
 import {
+  ArrowRight,
   BarChart3,
   Check,
+  Code2,
   Copy,
   Download,
+  FileText,
   Loader2,
   Pencil,
   RotateCcw,
   ShieldCheck,
   Sparkles,
   Square,
+  Table2,
   Volume2,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -23,20 +27,61 @@ interface ChatMessageListProps {
   messages: ChatMessage[];
   modeLabels: Record<ChatMode, string>;
   isStreaming: boolean;
+  hasDataset?: boolean;
   onRetryMessage: (assistantMsgId: string) => void;
   onRegenerateMessage: (assistantMsgId: string) => void;
   onEditUserMessage: (userMsgId: string, newContent: string) => void;
   onOpenCanvas: (artifact: CanvasArtifact) => void;
+  onOpenDatasetCanvas?: () => void;
+}
+
+function getCanvasButtonCopy(artifact: CanvasArtifact): {
+  title: string;
+  description: string;
+  cta: string;
+} {
+  if (artifact.kind === 'chart') {
+    return {
+      title: `Lihat Grafik di Canvas: ${artifact.title}`,
+      description:
+        'Buka visualisasi grafik interaktif, ganti tipe grafik (Batang/Garis/Area/Donat), atau unduh PNG & SVG.',
+      cta: 'Buka Grafik',
+    };
+  }
+  if (artifact.kind === 'table' || artifact.kind === 'table_transform') {
+    return {
+      title: `Lihat Tabel Lengkap di Canvas: ${artifact.title}`,
+      description:
+        'Periksa seluruh baris data, cari & sortir kolom, atau ekspor ke Excel (.xlsx), PDF, dan CSV.',
+      cta: 'Buka Tabel',
+    };
+  }
+  if (artifact.kind === 'code') {
+    return {
+      title: `Lihat Kode di Panel Canvas: ${artifact.title}`,
+      description:
+        'Baca kode dalam tampilan penuh, salin instan, atau unduh langsung sebagai berkas skrip.',
+      cta: 'Buka Kode',
+    };
+  }
+  return {
+    title: `Buka Dokumen di Canvas: ${artifact.title}`,
+    description:
+      'Tinjau pratinjau dokumen terstruktur dan unduh hasilnya ke format PDF, Word (.docx), atau Markdown.',
+    cta: 'Buka Dokumen',
+  };
 }
 
 export function ChatMessageList({
   messages,
   modeLabels,
   isStreaming,
+  hasDataset = false,
   onRetryMessage,
   onRegenerateMessage,
   onEditUserMessage,
   onOpenCanvas,
+  onOpenDatasetCanvas,
 }: ChatMessageListProps) {
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
@@ -228,6 +273,8 @@ export function ChatMessageList({
     URL.revokeObjectURL(url);
   };
 
+  const latestAssistantId = [...messages].reverse().find((m) => m.role === 'assistant')?.id;
+
   return (
     <div className="mx-auto max-w-3xl space-y-6 py-5 sm:py-7">
       {messages.map((msg) => (
@@ -365,18 +412,77 @@ export function ChatMessageList({
                 </p>
               )}
 
-              {msg.canvas && (
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => onOpenCanvas(msg.canvas!)}
-                    className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-[#f8fafc] px-3.5 py-2 text-xs font-medium text-[#1f1f1f] hover:border-[#1a73e8]/50 hover:bg-[#f0f4f9] dark:border-[#3c4043] dark:bg-[#1e1f20] dark:text-[#e3e3e3] dark:hover:bg-[#282a2c] transition-colors"
-                  >
-                    <BarChart3 className="h-3.5 w-3.5 text-[#1a73e8] dark:text-[#8ab4f8]" />
-                    <span>Buka di Panel Canvas: {msg.canvas.title}</span>
-                  </button>
-                </div>
-              )}
+              {msg.canvas && !msg.isStreaming && (() => {
+                const copy = getCanvasButtonCopy(msg.canvas);
+                const KindIcon =
+                  msg.canvas.kind === 'table' || msg.canvas.kind === 'table_transform'
+                    ? Table2
+                    : msg.canvas.kind === 'code'
+                      ? Code2
+                      : msg.canvas.kind === 'report'
+                        ? FileText
+                        : BarChart3;
+                return (
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => onOpenCanvas(msg.canvas!)}
+                      className="group flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-[#f8fafc] px-4 py-3 text-left hover:border-[#1a73e8]/60 hover:bg-[#f0f4f9] dark:border-[#3c4043] dark:bg-[#1e1f20] dark:hover:border-[#8ab4f8]/60 dark:hover:bg-[#282a2c] transition-colors"
+                    >
+                      <div className="flex min-w-0 items-start gap-3">
+                        <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#1a73e8]/10 text-[#1a73e8] dark:bg-[#8ab4f8]/15 dark:text-[#8ab4f8]">
+                          <KindIcon className="h-4 w-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate text-xs sm:text-sm font-semibold text-[#1f1f1f] dark:text-[#e3e3e3]">
+                            {copy.title}
+                          </p>
+                          <p className="mt-0.5 text-xs leading-relaxed text-slate-600 dark:text-[#9aa0a6]">
+                            {copy.description}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[#1a73e8] px-3 py-1.5 text-xs font-medium text-white group-hover:bg-[#1557b0] dark:bg-[#8ab4f8] dark:text-[#131314] dark:group-hover:bg-[#aecbfa] transition-colors whitespace-nowrap">
+                        <span>{copy.cta}</span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </span>
+                    </button>
+                  </div>
+                );
+              })()}
+
+              {!msg.canvas &&
+                hasDataset &&
+                onOpenDatasetCanvas &&
+                msg.id === latestAssistantId &&
+                !msg.isStreaming &&
+                !msg.error && (
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={onOpenDatasetCanvas}
+                      className="group flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-[#f8fafc] px-4 py-3 text-left hover:border-[#1a73e8]/60 hover:bg-[#f0f4f9] dark:border-[#3c4043] dark:bg-[#1e1f20] dark:hover:border-[#8ab4f8]/60 dark:hover:bg-[#282a2c] transition-colors"
+                    >
+                      <div className="flex min-w-0 items-start gap-3">
+                        <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#1a73e8]/10 text-[#1a73e8] dark:bg-[#8ab4f8]/15 dark:text-[#8ab4f8]">
+                          <BarChart3 className="h-4 w-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate text-xs sm:text-sm font-semibold text-[#1f1f1f] dark:text-[#e3e3e3]">
+                            Buka Grafik &amp; Tabel Data di Panel Canvas
+                          </p>
+                          <p className="mt-0.5 text-xs leading-relaxed text-slate-600 dark:text-[#9aa0a6]">
+                            Ketuk untuk melihat visualisasi grafik otomatis, sortir seluruh baris tabel, atau unduh PNG/Excel.
+                          </p>
+                        </div>
+                      </div>
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[#1a73e8] px-3 py-1.5 text-xs font-medium text-white group-hover:bg-[#1557b0] dark:bg-[#8ab4f8] dark:text-[#131314] dark:group-hover:bg-[#aecbfa] transition-colors whitespace-nowrap">
+                        <span>Buka Canvas</span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </span>
+                    </button>
+                  </div>
+                )}
 
               {msg.sources && msg.sources.length > 0 && (
                 <div className="pt-1 text-xs text-slate-500 dark:text-[#9aa0a6]">

@@ -39,23 +39,33 @@ export function buildStandaloneChartSvg(
   const fontFamily = "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
   const monoFamily = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
 
-  const width = 720;
+  const width = 760;
   const cardPadX = 28;
   const headerTop = 34;
   const titleText = escapeXml(truncateLabel(spec.title || 'Visualisasi Grafik', 62));
   const subtitleRaw = [spec.subtitle, spec.unit ? `(${spec.unit})` : ''].filter(Boolean).join(' ');
   const hasSubtitle = subtitleRaw.trim().length > 0;
   const subtitleText = escapeXml(truncateLabel(subtitleRaw, 84));
-  const chartStartY = hasSubtitle ? 84 : 62;
 
-  const maxVal = Math.max(...data.map((d) => d.value), 1);
+  const maxDataVal = Math.max(...data.map((d) => d.value), 0);
+  const peakIdx = data.findIndex((d) => d.value === maxDataVal);
+  const totalSigned = data.reduce((acc, d) => acc + d.value, 0);
+  const avgVal = data.length > 0 ? totalSigned / data.length : 0;
+  const unitSuffix = spec.unit ? ` ${spec.unit}` : '';
+  const kpiY = hasSubtitle ? 78 : 58;
+  const kpiText = escapeXml(
+    `Total: ${formatChartNumber(totalSigned)}${unitSuffix}   ·   Rata-rata: ${formatChartNumber(avgVal)}${unitSuffix}   ·   Tertinggi: ${data[peakIdx]?.label ?? '-'} (${formatChartNumber(maxDataVal)})`
+  );
+  const chartStartY = kpiY + 26;
+
+  const maxVal = Math.max(maxDataVal * 1.12, 1);
   const minVal = Math.min(0, ...data.map((d) => d.value));
   const range = maxVal - minVal || 1;
   const totalVal = data.reduce((acc, d) => acc + Math.max(0, d.value), 0) || 1;
 
   if (activeType === 'donut') {
-    const cx = 165;
-    const cy = chartStartY + 130;
+    const cx = 170;
+    const cy = chartStartY + 128;
     const radius = 84;
     const strokeWidth = 28;
     const circumference = 2 * Math.PI * radius;
@@ -72,9 +82,9 @@ export function buildStandaloneChartSvg(
       })
       .join('\n  ');
 
-    const legendX = 320;
+    const legendX = 330;
     const legendRowH = 26;
-    const legendStartY = chartStartY + 26;
+    const legendStartY = chartStartY + 22;
     const legendSvg = data
       .map((item, idx) => {
         const y = legendStartY + idx * legendRowH;
@@ -105,6 +115,7 @@ export function buildStandaloneChartSvg(
   <rect x="0.5" y="0.5" width="${width - 1}" height="${height - 1}" rx="16" fill="none" stroke="#e2e8f0" />
   <text x="${cardPadX}" y="${headerTop}" font-family="${fontFamily}" font-size="18" font-weight="600" fill="#1f1f1f">${titleText}</text>
   ${hasSubtitle ? `<text x="${cardPadX}" y="${headerTop + 21}" font-family="${fontFamily}" font-size="12.5" fill="#64748b">${subtitleText}</text>` : ''}
+  <text x="${cardPadX}" y="${kpiY}" font-family="${monoFamily}" font-size="11.5" fill="#475569">${kpiText}</text>
   ${arcsSvg}
   <text x="${cx}" y="${cy - 4}" text-anchor="middle" font-family="${fontFamily}" font-size="19" font-weight="600" fill="#1f1f1f">${escapeXml(formatChartNumber(totalVal))}</text>
   <text x="${cx}" y="${cy + 16}" text-anchor="middle" font-family="${fontFamily}" font-size="11.5" fill="#64748b">Total Keseluruhan</text>
@@ -118,13 +129,14 @@ export function buildStandaloneChartSvg(
   }
 
   // Bar, Line, or Area chart
-  const padLeft = 74;
+  const hasLongLabels = data.length > 6 || data.some((d) => d.label.length > 10);
+  const padLeft = 76;
   const padRight = 28;
-  const plotTop = chartStartY + 14;
+  const plotTop = chartStartY + 18;
   const plotH = 240;
   const plotW = width - padLeft - padRight;
-  const axisLabelY = plotTop + plotH + 22;
-  const footerLineY = axisLabelY + 22;
+  const axisLabelY = plotTop + plotH + 18;
+  const footerLineY = axisLabelY + (hasLongLabels ? 44 : 22);
   const footerTextY = footerLineY + 22;
   const height = footerTextY + 18;
 
@@ -144,6 +156,12 @@ export function buildStandaloneChartSvg(
     })
     .join('\n  ');
 
+  const avgLineY = getY(avgVal);
+  const avgLineSvg =
+    data.length >= 3 && avgLineY >= plotTop && avgLineY <= plotTop + plotH
+      ? `<line x1="${padLeft}" x2="${width - padRight}" y1="${avgLineY.toFixed(1)}" y2="${avgLineY.toFixed(1)}" stroke="#e37400" stroke-opacity="0.55" stroke-width="1.2" stroke-dasharray="5 4" />`
+      : '';
+
   let seriesSvg = '';
   if (activeType === 'bar') {
     const slotW = plotW / Math.max(1, data.length);
@@ -156,9 +174,20 @@ export function buildStandaloneChartSvg(
         const yVal = getY(item.value);
         const barH = Math.max(2, Math.abs(yZero - yVal));
         const barY = Math.min(yZero, yVal);
-        const xLabel = escapeXml(truncateLabel(item.label, data.length > 9 ? 8 : 12));
-        return `<rect x="${x.toFixed(1)}" y="${barY.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" rx="5" fill="#1a73e8" />
-  <text x="${(x + barW / 2).toFixed(1)}" y="${axisLabelY}" text-anchor="middle" font-family="${fontFamily}" font-size="11" fill="#475569">${xLabel}</text>`;
+        const labelX = x + barW / 2;
+        const isPeak = idx === peakIdx && data.length > 2;
+        const fill = isPeak ? '#0f9d58' : '#1a73e8';
+        const xLabel = escapeXml(truncateLabel(item.label, 16));
+        const rotateAttr = hasLongLabels
+          ? ` text-anchor="end" transform="rotate(-26 ${labelX.toFixed(1)} ${axisLabelY})"`
+          : ` text-anchor="middle"`;
+        const valLabelSvg =
+          data.length <= 12
+            ? `\n  <text x="${labelX.toFixed(1)}" y="${Math.max(plotTop - 6, barY - 6).toFixed(1)}" text-anchor="middle" font-family="${monoFamily}" font-size="10.5" font-weight="600" fill="${isPeak ? '#0f9d58' : '#475569'}">${escapeXml(formatChartNumber(item.value))}</text>`
+            : '';
+
+        return `<rect x="${x.toFixed(1)}" y="${barY.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" rx="5" fill="${fill}" />${valLabelSvg}
+  <text x="${labelX.toFixed(1)}" y="${axisLabelY}"${rotateAttr} font-family="${fontFamily}" font-size="11" fill="#475569">${xLabel}</text>`;
       })
       .join('\n  ');
   } else {
@@ -180,11 +209,19 @@ export function buildStandaloneChartSvg(
       .map((item, idx) => {
         const cx = getX(idx);
         const cy = getY(item.value);
-        const showLabel = data.length <= 9 || idx % 2 === 0;
+        const isPeak = idx === peakIdx && data.length > 2;
+        const showLabel = data.length <= 10 || idx % 2 === 0;
+        const rotateAttr = hasLongLabels
+          ? ` text-anchor="end" transform="rotate(-26 ${cx.toFixed(1)} ${axisLabelY})"`
+          : ` text-anchor="middle"`;
         const labelSvg = showLabel
-          ? `\n  <text x="${cx.toFixed(1)}" y="${axisLabelY}" text-anchor="middle" font-family="${fontFamily}" font-size="11" fill="#475569">${escapeXml(truncateLabel(item.label, 11))}</text>`
+          ? `\n  <text x="${cx.toFixed(1)}" y="${axisLabelY}"${rotateAttr} font-family="${fontFamily}" font-size="11" fill="#475569">${escapeXml(truncateLabel(item.label, 14))}</text>`
           : '';
-        return `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="4.5" fill="#1a73e8" stroke="#ffffff" stroke-width="2" />${labelSvg}`;
+        const valSvg =
+          data.length <= 10 || isPeak
+            ? `\n  <text x="${cx.toFixed(1)}" y="${Math.max(plotTop - 6, cy - 10).toFixed(1)}" text-anchor="middle" font-family="${monoFamily}" font-size="10.5" font-weight="600" fill="${isPeak ? '#0f9d58' : '#475569'}">${escapeXml(formatChartNumber(item.value))}</text>`
+            : '';
+        return `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${isPeak ? '5.5' : '4.5'}" fill="${isPeak ? '#0f9d58' : '#1a73e8'}" stroke="#ffffff" stroke-width="2" />${valSvg}${labelSvg}`;
       })
       .join('\n  ');
 
@@ -201,7 +238,9 @@ export function buildStandaloneChartSvg(
   <rect x="0.5" y="0.5" width="${width - 1}" height="${height - 1}" rx="16" fill="none" stroke="#e2e8f0" />
   <text x="${cardPadX}" y="${headerTop}" font-family="${fontFamily}" font-size="18" font-weight="600" fill="#1f1f1f">${titleText}</text>
   ${hasSubtitle ? `<text x="${cardPadX}" y="${headerTop + 21}" font-family="${fontFamily}" font-size="12.5" fill="#64748b">${subtitleText}</text>` : ''}
+  <text x="${cardPadX}" y="${kpiY}" font-family="${monoFamily}" font-size="11.5" fill="#475569">${kpiText}</text>
   ${gridSvg}
+  ${avgLineSvg}
   ${seriesSvg}
   <line x1="${cardPadX}" y1="${footerLineY}" x2="${width - cardPadX}" y2="${footerLineY}" stroke="#e2e8f0" stroke-width="1" />
   <text x="${cardPadX}" y="${footerTextY}" font-family="${fontFamily}" font-size="12" fill="#64748b">${leftFooter}</text>

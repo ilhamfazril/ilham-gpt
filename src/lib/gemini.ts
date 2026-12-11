@@ -340,9 +340,11 @@ Jangan sebut kata "ilham-canvas" di teks biasa.`);
   }
 
   if (hasDataset) {
-    parts.push(
-      'Pengguna telah melampirkan statistik dan sampel dataset aktual. Gunakan angka sebenarnya dari ringkasan tersebut dalam perhitungan dan grafik.'
-    );
+    parts.push(`Aturan Wajib Analisis Dataset Akurat (Nol Halusinasi Angka):
+1. Seluruh angka total, rata-rata, ranking per kategori/menu, serta rekap harian/mingguan/bulanan pada bagian HASIL AGREGASI PENUH & BREAKDOWN EKSAK dihitung secara deterministik dari seluruh baris file. WAJIB gunakan angka-angka eksak tersebut apa adanya—DILARANG mengira-ngira, menaksir, atau membagi rata nilai antar kategori/minggu.
+2. Jelaskan terlebih dahulu hasil analisis, angka total, peringkat terlaris, dan insight penting dengan bahasa yang rapi dan jelas di ruang Chat sebelum menyertakan blok ilham-canvas.
+3. Jangan pernah menuliskan kalimat seperti "Panel Canvas sudah saya buka otomatis" karena pengguna membuka Panel Canvas secara manual lewat tombol di bawah jawaban.
+4. Bila membuat grafik (ilham-canvas kind "chart"), gunakan angka eksak yang sesuai dengan pertanyaan pengguna (urutkan kronologis untuk tren mingguan/bulanan/harian, atau urutkan tertinggi ke terendah untuk peringkat menu/kategori).`);
   }
 
   return parts.join('\n\n');
