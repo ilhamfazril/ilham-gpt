@@ -227,4 +227,132 @@ test('reconcileChartWithDataset restores partial final Week 5 and overrides inco
   assert.equal(formatChartValueWithUnit(60700000, 'Rp'), 'Rp 60.7Jt');
 });
 
+test('time & category scope filtering handles 1-week, week-2, last-7-days, and single-menu queries on 1-month data', async () => {
+  const {
+    parseRowsToDataset,
+    buildDatasetPromptContext,
+    reconcileChartWithDataset,
+    buildDatasetChartForPrompt,
+  } = await import('./data-analyzer');
+
+  const rows: Record<string, unknown>[] = [];
+  let week1Total = 0;
+  let week2Total = 0;
+  let last7Total = 0;
+  let kopiFullMonthTotal = 0;
+  let fullMonthTotal = 0;
+
+  for (let day = 1; day <= 30; day++) {
+    const kopiRev = day * 100000;
+    const matchaRev = day * 50000;
+    const dayTotal = kopiRev + matchaRev;
+    fullMonthTotal += dayTotal;
+    kopiFullMonthTotal += kopiRev;
+    if (day <= 7) week1Total += dayTotal;
+    if (day >= 8 && day <= 14) week2Total += dayTotal;
+    if (day >= 24) last7Total += dayTotal;
+
+    const tanggal = `2026-11-${String(day).padStart(2, '0')}`;
+    rows.push({ tanggal, menu: 'Kopi Aren', qty: 2, total_pendapatan: kopiRev });
+    rows.push({ tanggal, menu: 'Matcha Latte', qty: 1, total_pendapatan: matchaRev });
+  }
+
+  const ds = parseRowsToDataset('penjualan-nov-30.csv', rows);
+  const fmt = (n: number) => new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 }).format(n);
+
+  // 1. User uploads 1 month data and asks for "1 minggu saja" / "1 minggu pertama"
+  const ctxWeek1 = buildDatasetPromptContext(
+    ds,
+    'Buatkan grafik penjualan untuk 1 minggu pertama saja'
+  );
+  assert.equal(ctxWeek1.includes('HASIL FILTER KHUSUS SESUAI PERMINTAAN PENGGUNA'), true);
+  assert.equal(ctxWeek1.includes(fmt(week1Total)), true);
+
+  const flawedChartWeek1 = {
+    title: 'Penjualan 1 Minggu Pertama',
+    chartType: 'bar' as const,
+    xLabel: 'Minggu',
+    yLabel: 'total_pendapatan',
+    data: [{ label: 'Minggu 1', value: fullMonthTotal }],
+  };
+  const reconciledWeek1 = reconcileChartWithDataset(
+    flawedChartWeek1,
+    ds,
+    'Buatkan grafik penjualan untuk 1 minggu pertama saja'
+  );
+  assert.equal(reconciledWeek1.data.length, 7);
+  assert.equal(reconciledWeek1.data[0].label, '01 Nov');
+  assert.equal(reconciledWeek1.data[6].label, '07 Nov');
+  assert.equal(
+    reconciledWeek1.data.reduce((a, p) => a + p.value, 0),
+    week1Total
+  );
+
+  // 2. Fallback builder for "minta untuk 1 minggu" (without "per minggu") -> 7 daily bars
+  const fallbackWeek1 = buildDatasetChartForPrompt(
+    ds,
+    'Tolong buatkan grafik penjualan untuk 1 minggu saja'
+  );
+  assert.ok(fallbackWeek1);
+  assert.equal(fallbackWeek1.data.length, 7);
+  assert.equal(
+    fallbackWeek1.data.reduce((a, p) => a + p.value, 0),
+    week1Total
+  );
+
+  // 3. Explicit "minggu ke-2" -> 08 Nov..14 Nov (7 daily bars)
+  const reconciledWeek2 = reconcileChartWithDataset(
+    {
+      title: 'Penjualan Minggu 2',
+      chartType: 'bar' as const,
+      data: [{ label: 'Placeholder', value: 1 }],
+    },
+    ds,
+    'Tampilkan grafik penjualan minggu ke-2 saja'
+  );
+  assert.equal(reconciledWeek2.data.length, 7);
+  assert.equal(reconciledWeek2.data[0].label, '08 Nov');
+  assert.equal(reconciledWeek2.data[6].label, '14 Nov');
+  assert.equal(
+    reconciledWeek2.data.reduce((a, p) => a + p.value, 0),
+    week2Total
+  );
+
+  // 4. "7 hari terakhir" -> 24 Nov..30 Nov
+  const reconciledLast7 = reconcileChartWithDataset(
+    {
+      title: '7 Hari Terakhir',
+      chartType: 'area' as const,
+      datasetQuery: { lastNDays: 7, granularity: 'day' },
+      data: [{ label: 'Placeholder', value: 1 }],
+    },
+    ds,
+    'Grafik penjualan 7 hari terakhir'
+  );
+  assert.equal(reconciledLast7.data.length, 7);
+  assert.equal(reconciledLast7.data[0].label, '24 Nov');
+  assert.equal(reconciledLast7.data[6].label, '30 Nov');
+  assert.equal(
+    reconciledLast7.data.reduce((a, p) => a + p.value, 0),
+    last7Total
+  );
+
+  // 5. Full-month "per minggu" still preserves all 5 weeks
+  const fullWeekly = buildDatasetChartForPrompt(ds, 'Buatkan grafik penjualan per minggu');
+  assert.ok(fullWeekly);
+  assert.equal(fullWeekly.data.length, 5);
+  assert.equal(
+    fullWeekly.data.reduce((a, p) => a + p.value, 0),
+    fullMonthTotal
+  );
+
+  // 6. Category filter + weekly comparison: "grafik penjualan Kopi Aren per minggu"
+  const kopiWeekly = buildDatasetChartForPrompt(ds, 'Buatkan grafik penjualan Kopi Aren per minggu');
+  assert.ok(kopiWeekly);
+  assert.equal(kopiWeekly.data.length, 5);
+  assert.equal(
+    kopiWeekly.data.reduce((a, p) => a + p.value, 0),
+    kopiFullMonthTotal
+  );
+});
 

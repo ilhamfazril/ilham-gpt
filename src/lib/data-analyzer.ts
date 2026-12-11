@@ -1,5 +1,12 @@
 import Papa from 'papaparse';
-import type { ChartDataPoint, ChartKind, ChartSpec, ColumnStat, DatasetAnalysis } from './types';
+import type {
+  ChartDataPoint,
+  ChartDatasetQuery,
+  ChartKind,
+  ChartSpec,
+  ColumnStat,
+  DatasetAnalysis,
+} from './types';
 
 export type TimeGranularity = 'day' | 'week' | 'month';
 export type SeriesSortMode = 'none' | 'desc' | 'asc';
@@ -8,6 +15,14 @@ export interface BuildChartSeriesOptions {
   maxPoints?: number;
   sort?: SeriesSortMode;
   timeGranularity?: TimeGranularity;
+}
+
+export interface ResolvedDatasetScope {
+  rows: Record<string, unknown>[];
+  dateFiltered: boolean;
+  categoryFiltered: boolean;
+  label: string;
+  preferredGranularity?: TimeGranularity;
 }
 
 const INDONESIAN_MONTH_MAP: Record<string, number> = {
@@ -908,6 +923,422 @@ function buildTimeBreakdownLines(
   return lines;
 }
 
+const ORDINAL_WEEK_MAP: Record<string, number> = {
+  '1': 1,
+  pertama: 1,
+  satu: 1,
+  '2': 2,
+  kedua: 2,
+  dua: 2,
+  '3': 3,
+  ketiga: 3,
+  tiga: 3,
+  '4': 4,
+  keempat: 4,
+  empat: 4,
+  '5': 5,
+  kelima: 5,
+  lima: 5,
+};
+
+function isMultiPeriodComparisonPrompt(text: string): boolean {
+  const lower = text.toLowerCase();
+  if (
+    /\b(per\s*(?:1\s*)?minggu|mingguan|tiap\s*minggu|setiap\s*minggu|antar\s*minggu|semua\s*minggu|seluruh\s*minggu|weekly|per\s*bulan|bulanan|tiap\s*bulan|setiap\s*bulan|monthly|sebulan\s*penuh|1\s*bulan\s*penuh|satu\s*bulan\s*penuh)\b/i.test(
+      lower
+    )
+  ) {
+    return true;
+  }
+  if (
+    /\b(?:minggu|pekan)\s*(?:ke[-\s]*)?\d+\s*(?:sampai|s\.?d\.?|sd|-|–|dan|hingga)\s*(?:(?:minggu|pekan)\s*(?:ke[-\s]*)?)?\d+/i.test(
+      lower
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function resolveDatasetScope(
+  dataset: DatasetAnalysis,
+  userPrompt = '',
+  explicitQuery?: ChartDatasetQuery
+): ResolvedDatasetScope {
+  const baseRows = dataset.allRows.length > 0 ? dataset.allRows : dataset.sampleRows;
+  if (baseRows.length === 0) {
+    return {
+      rows: baseRows,
+      dateFiltered: false,
+      categoryFiltered: false,
+      label: 'Semua data',
+    };
+  }
+
+  const dateCol = pickDateColumn(dataset.columns);
+  const dimCols = pickDimensionColumns(dataset.columns);
+  const lower = userPrompt.toLowerCase();
+
+  let workingRows = baseRows;
+  let dateFiltered = false;
+  let categoryFiltered = false;
+  const scopeLabels: string[] = [];
+  let preferredGranularity: TimeGranularity | undefined = explicitQuery?.granularity;
+
+  // 1. Time / Date Scope Filtering
+  if (dateCol) {
+    const allowSerial = looksLikeDateColumnName(dateCol.name);
+    const datedEntries: Array<{ ms: number; date: Date; row: Record<string, unknown> }> = [];
+    for (const row of baseRows) {
+      const d = parseFlexibleDate(row[dateCol.name], allowSerial);
+      if (d) {
+        datedEntries.push({ ms: d.getTime(), date: d, row });
+      }
+    }
+
+    if (datedEntries.length > 0) {
+      let minMs = datedEntries[0].ms;
+      let maxMs = datedEntries[0].ms;
+      for (const entry of datedEntries) {
+        if (entry.ms < minMs) minMs = entry.ms;
+        if (entry.ms > maxMs) maxMs = entry.ms;
+      }
+
+      const DAY_MS = 86_400_000;
+      const totalSpanDays = Math.round((maxMs - minMs) / DAY_MS) + 1;
+      let startMs: number | null = null;
+      let endMs: number | null = null;
+      let dateScopeLabel = '';
+
+      // 1A. Explicit query from AI ilham-canvas datasetQuery
+      if (explicitQuery) {
+        const qFrom = explicitQuery.dateFrom
+          ? parseFlexibleDate(explicitQuery.dateFrom, true)
+          : null;
+        const qTo = explicitQuery.dateTo ? parseFlexibleDate(explicitQuery.dateTo, true) : null;
+        if (qFrom || qTo) {
+          startMs = qFrom ? qFrom.getTime() : minMs;
+          endMs = qTo ? qTo.getTime() : maxMs;
+          dateScopeLabel = `${formatUtcDayLabel(new Date(startMs))} - ${formatUtcDayLabel(new Date(endMs))}`;
+        } else if (
+          typeof explicitQuery.weekNumber === 'number' &&
+          explicitQuery.weekNumber >= 1 &&
+          explicitQuery.weekNumber <= 12
+        ) {
+          const wIdx = Math.floor(explicitQuery.weekNumber) - 1;
+          startMs = minMs + wIdx * 7 * DAY_MS;
+          endMs = Math.min(maxMs, minMs + (wIdx * 7 + 6) * DAY_MS);
+          dateScopeLabel = `Minggu ${wIdx + 1} (${formatUtcDayLabel(new Date(startMs))} - ${formatUtcDayLabel(new Date(endMs))})`;
+          if (!preferredGranularity || preferredGranularity === 'week') {
+            preferredGranularity = 'day';
+          }
+        } else if (
+          typeof explicitQuery.firstNDays === 'number' &&
+          explicitQuery.firstNDays >= 1
+        ) {
+          const days = Math.floor(explicitQuery.firstNDays);
+          startMs = minMs;
+          endMs = Math.min(maxMs, minMs + (days - 1) * DAY_MS);
+          dateScopeLabel = `${days} hari pertama (${formatUtcDayLabel(new Date(startMs))} - ${formatUtcDayLabel(new Date(endMs))})`;
+          if (days <= 14 && (!preferredGranularity || preferredGranularity === 'week')) {
+            preferredGranularity = 'day';
+          }
+        } else if (
+          typeof explicitQuery.lastNDays === 'number' &&
+          explicitQuery.lastNDays >= 1
+        ) {
+          const days = Math.floor(explicitQuery.lastNDays);
+          endMs = maxMs;
+          startMs = Math.max(minMs, maxMs - (days - 1) * DAY_MS);
+          dateScopeLabel = `${days} hari terakhir (${formatUtcDayLabel(new Date(startMs))} - ${formatUtcDayLabel(new Date(endMs))})`;
+          if (days <= 14 && (!preferredGranularity || preferredGranularity === 'week')) {
+            preferredGranularity = 'day';
+          }
+        }
+      }
+
+      // 1B. Deterministic prompt time-range extraction (handles cases where AI forgets datasetQuery)
+      if (startMs === null && endMs === null && lower.trim()) {
+        const multiCompare = isMultiPeriodComparisonPrompt(lower);
+        const minDateObj = new Date(minMs);
+        const defaultYear = minDateObj.getUTCFullYear();
+        const defaultMonth = minDateObj.getUTCMonth();
+
+        // Explicit ISO date range: 2026-11-01 s/d 2026-11-07
+        const isoRangeMatch =
+          /(\d{4}-\d{1,2}-\d{1,2})\s*(?:s\.?\/?d\.?|sampai(?:\s+dengan)?|hingga|-|–)\s*(\d{4}-\d{1,2}-\d{1,2})/i.exec(
+            lower
+          );
+        // Indonesian day range with optional month name: "tanggal 1-7 Nov" / "1 sampai 7 november" / "tgl 8-14"
+        const dayMonthRangeMatch =
+          /(?:(?:tanggal|tgl\.?)\s*)?(\d{1,2})\s*(?:s\.?\/?d\.?|sampai(?:\s+dengan)?|hingga|-|–)\s*(\d{1,2})\s+(januari|jan|februari|feb|maret|mar|april|apr|mei|may|juni|jun|juli|jul|agustus|agu|aug|september|sept?|oktober|okt|oct|november|nov|desember|des|dec)(?:\s+(\d{4}))?/i.exec(
+            lower
+          );
+        const bareDayRangeMatch =
+          /(?:tanggal|tgl\.?)\s+(\d{1,2})\s*(?:s\.?\/?d\.?|sampai(?:\s+dengan)?|hingga|-|–)\s*(\d{1,2})\b/i.exec(
+            lower
+          );
+
+        if (isoRangeMatch) {
+          const d1 = parseFlexibleDate(isoRangeMatch[1]);
+          const d2 = parseFlexibleDate(isoRangeMatch[2]);
+          if (d1 && d2 && d2.getTime() >= d1.getTime()) {
+            startMs = d1.getTime();
+            endMs = d2.getTime();
+            dateScopeLabel = `${formatUtcDayLabel(d1)} - ${formatUtcDayLabel(d2)}`;
+          }
+        } else if (dayMonthRangeMatch) {
+          const day1 = Number(dayMonthRangeMatch[1]);
+          const day2 = Number(dayMonthRangeMatch[2]);
+          const mIdx = INDONESIAN_MONTH_MAP[dayMonthRangeMatch[3].toLowerCase()];
+          const yr = dayMonthRangeMatch[4] ? Number(dayMonthRangeMatch[4]) : defaultYear;
+          if (mIdx !== undefined && day1 >= 1 && day2 >= day1) {
+            const d1 = makeValidUtcDate(yr, mIdx, day1);
+            const d2 = makeValidUtcDate(yr, mIdx, day2);
+            if (d1 && d2) {
+              startMs = d1.getTime();
+              endMs = d2.getTime();
+              dateScopeLabel = `${formatUtcDayLabel(d1)} - ${formatUtcDayLabel(d2)}`;
+            }
+          }
+        } else if (bareDayRangeMatch) {
+          const day1 = Number(bareDayRangeMatch[1]);
+          const day2 = Number(bareDayRangeMatch[2]);
+          if (day1 >= 1 && day2 >= day1) {
+            const d1 = makeValidUtcDate(defaultYear, defaultMonth, day1);
+            const d2 = makeValidUtcDate(defaultYear, defaultMonth, day2);
+            if (d1 && d2) {
+              startMs = d1.getTime();
+              endMs = d2.getTime();
+              dateScopeLabel = `${formatUtcDayLabel(d1)} - ${formatUtcDayLabel(d2)}`;
+            }
+          }
+        }
+
+        // Last N days or "1 minggu terakhir" / "seminggu terakhir"
+        if (startMs === null && endMs === null) {
+          const lastDaysMatch = /\b(\d+)\s*hari\s*(?:terakhir|belakangan)\b/i.exec(lower);
+          const firstDaysMatch = /\b(\d+)\s*hari\s*(?:pertama|awal)\b/i.exec(lower);
+          const lastWeekMatch =
+            /\b(?:(?:1|satu|se)\s*)?(?:minggu|pekan)\s*terakhir\b/i.test(lower);
+
+          if (lastDaysMatch) {
+            const n = Number(lastDaysMatch[1]);
+            if (n >= 1 && n < totalSpanDays) {
+              endMs = maxMs;
+              startMs = Math.max(minMs, maxMs - (n - 1) * DAY_MS);
+              dateScopeLabel = `${n} hari terakhir (${formatUtcDayLabel(new Date(startMs))} - ${formatUtcDayLabel(new Date(endMs))})`;
+            }
+          } else if (firstDaysMatch) {
+            const n = Number(firstDaysMatch[1]);
+            if (n >= 1 && n < totalSpanDays) {
+              startMs = minMs;
+              endMs = Math.min(maxMs, minMs + (n - 1) * DAY_MS);
+              dateScopeLabel = `${n} hari pertama (${formatUtcDayLabel(new Date(startMs))} - ${formatUtcDayLabel(new Date(endMs))})`;
+            }
+          } else if (lastWeekMatch && totalSpanDays > 8) {
+            endMs = maxMs;
+            startMs = Math.max(minMs, maxMs - 6 * DAY_MS);
+            dateScopeLabel = `7 hari terakhir (${formatUtcDayLabel(new Date(startMs))} - ${formatUtcDayLabel(new Date(endMs))})`;
+          }
+        }
+
+        // Explicit numbered week ("minggu 1", "minggu ke-2", "pekan kedua", etc.) or "1 minggu saja"
+        if (startMs === null && endMs === null && !multiCompare && totalSpanDays > 8) {
+          const sanitizedPrompt = lower.replace(/\bhari\s+minggu\b/gi, '');
+          const explicitWeekMatch =
+            /\b(?:minggu|pekan)\s*(?:ke[-\s]*)?(1|2|3|4|5|pertama|kedua|ketiga|keempat|kelima)\b/i.exec(
+              sanitizedPrompt
+            );
+          const asksSingleWeekOnly =
+            /\b(?:(?:1|satu|se)\s*(?:minggu|pekan)\s*(?:pertama|awal|saja|doang)?|(?:hanya|cuma|minta|untuk|selama|buat|grafik|tampilkan|analisis)\s*(?:1|satu|se)\s*(?:minggu|pekan))\b/i.test(
+              sanitizedPrompt
+            );
+
+          if (explicitWeekMatch) {
+            const wNum = ORDINAL_WEEK_MAP[explicitWeekMatch[1].toLowerCase()];
+            if (wNum && wNum >= 1) {
+              const wIdx = wNum - 1;
+              const candidateStart = minMs + wIdx * 7 * DAY_MS;
+              if (candidateStart <= maxMs) {
+                startMs = candidateStart;
+                endMs = Math.min(maxMs, minMs + (wIdx * 7 + 6) * DAY_MS);
+                dateScopeLabel = `Minggu ${wNum} (${formatUtcDayLabel(new Date(startMs))} - ${formatUtcDayLabel(new Date(endMs))})`;
+              }
+            }
+          } else if (asksSingleWeekOnly) {
+            startMs = minMs;
+            endMs = Math.min(maxMs, minMs + 6 * DAY_MS);
+            dateScopeLabel = `Minggu 1 (${formatUtcDayLabel(new Date(startMs))} - ${formatUtcDayLabel(new Date(endMs))})`;
+          }
+        }
+
+        // Single-month filter when dataset spans multiple distinct months (>40 days)
+        if (startMs === null && endMs === null && totalSpanDays > 40) {
+          const singleMonthMatch =
+            /\b(?:bulan|khusus|hanya|untuk)\s+(januari|jan|februari|feb|maret|mar|april|apr|mei|may|juni|jun|juli|jul|agustus|agu|aug|september|sept?|oktober|okt|oct|november|nov|desember|des|dec)(?:\s+(\d{4}))?\b/i.exec(
+              lower
+            );
+          if (singleMonthMatch) {
+            const mIdx = INDONESIAN_MONTH_MAP[singleMonthMatch[1].toLowerCase()];
+            if (mIdx !== undefined) {
+              const matchingInMonth = datedEntries.filter(
+                (e) =>
+                  e.date.getUTCMonth() === mIdx &&
+                  (!singleMonthMatch[2] || e.date.getUTCFullYear() === Number(singleMonthMatch[2]))
+              );
+              if (matchingInMonth.length > 0 && matchingInMonth.length < datedEntries.length) {
+                const yr = matchingInMonth[0].date.getUTCFullYear();
+                startMs = Date.UTC(yr, mIdx, 1);
+                endMs = Date.UTC(yr, mIdx + 1, 0);
+                dateScopeLabel = `${SHORT_MONTH_LABELS[mIdx]} ${yr}`;
+              }
+            }
+          }
+        }
+      }
+
+      if (startMs !== null && endMs !== null && endMs >= startMs) {
+        const filtered = datedEntries
+          .filter((e) => e.ms >= startMs! && e.ms <= endMs!)
+          .map((e) => e.row);
+        if (filtered.length > 0 && filtered.length < baseRows.length) {
+          workingRows = filtered;
+          dateFiltered = true;
+          scopeLabels.push(dateScopeLabel || 'Rentang tanggal pilihan');
+          const filteredSpan = Math.round((endMs - startMs) / DAY_MS) + 1;
+          if (filteredSpan <= 14 && (!preferredGranularity || preferredGranularity === 'week')) {
+            preferredGranularity = 'day';
+          }
+        }
+      }
+    }
+  }
+
+  // 2. Category / Dimension Value Filter
+  if (explicitQuery?.filterValue && dimCols.length > 0) {
+    const targetVal = explicitQuery.filterValue.trim().toLowerCase();
+    const targetCol = explicitQuery.filterColumn
+      ? dimCols.find(
+          (c) => normalizeColToken(c.name) === normalizeColToken(explicitQuery.filterColumn!)
+        )
+      : undefined;
+    const candidateCols = targetCol ? [targetCol] : dimCols.slice(0, 3);
+
+    for (const col of candidateCols) {
+      const exactMatches = workingRows.filter(
+        (r) => String(r[col.name] ?? '').trim().toLowerCase() === targetVal
+      );
+      const matches =
+        exactMatches.length > 0
+          ? exactMatches
+          : workingRows.filter((r) =>
+              String(r[col.name] ?? '').trim().toLowerCase().includes(targetVal)
+            );
+      if (matches.length > 0 && matches.length < workingRows.length) {
+        workingRows = matches;
+        categoryFiltered = true;
+        scopeLabels.push(`${col.name}: ${explicitQuery.filterValue}`);
+        break;
+      }
+    }
+  } else if (lower.trim() && dimCols.length > 0) {
+    const asksRankingOrAll =
+      /\b(paling\s+laku|terlaris|terbanyak|peringkat|ranking|top\s*\d*|semua\s+\w+|tiap\s+\w+|setiap\s+\w+|per\s+(?:menu|produk|item|kategori|cabang|kota|outlet)|bandingkan)\b/i.test(
+        lower
+      );
+    if (!asksRankingOrAll) {
+      const matchedValues: Array<{ col: string; value: string; rows: Record<string, unknown>[] }> =
+        [];
+      for (const dim of dimCols.slice(0, 3)) {
+        const grouped = aggregateDimensionExact(workingRows, dim.name);
+        for (const item of grouped) {
+          if (item.label.length >= 3 && lower.includes(item.label.toLowerCase())) {
+            const subRows = workingRows.filter(
+              (r) => String(r[dim.name] ?? '').trim().toLowerCase() === item.label.toLowerCase()
+            );
+            if (subRows.length > 0 && subRows.length < workingRows.length) {
+              matchedValues.push({ col: dim.name, value: item.label, rows: subRows });
+            }
+          }
+        }
+      }
+      if (matchedValues.length === 1) {
+        const hit = matchedValues[0];
+        workingRows = hit.rows;
+        categoryFiltered = true;
+        scopeLabels.push(`${hit.col}: ${hit.value}`);
+      }
+    }
+  }
+
+  return {
+    rows: workingRows,
+    dateFiltered,
+    categoryFiltered,
+    label: scopeLabels.length > 0 ? scopeLabels.join(' · ') : 'Semua data',
+    preferredGranularity,
+  };
+}
+
+function buildSubsetSummarySection(
+  dataset: DatasetAnalysis,
+  scope: ResolvedDatasetScope,
+  primaryMetric?: ColumnStat,
+  qtyCol?: ColumnStat,
+  dateCol?: ColumnStat,
+  dimCols: ColumnStat[] = []
+): string {
+  const subRows = scope.rows;
+  const parts: string[] = [];
+
+  if (primaryMetric) {
+    const nums = subRows
+      .map((r) => toFiniteNumber(r[primaryMetric.name]))
+      .filter((n): n is number => n !== null);
+    const sum = nums.reduce((a, b) => a + b, 0);
+    const avg = nums.length > 0 ? sum / nums.length : 0;
+    parts.push(
+      `Total ${primaryMetric.name} (Filter ${scope.label}) = ${formatIdNumber(sum)} | Rata-rata/baris = ${formatIdNumber(avg)}`
+    );
+  }
+  if (qtyCol) {
+    const qSum = subRows
+      .map((r) => toFiniteNumber(r[qtyCol.name]) ?? 0)
+      .reduce((a, b) => a + b, 0);
+    parts.push(`Total ${qtyCol.name} (Filter ${scope.label}) = ${formatIdNumber(qSum)}`);
+  }
+
+  for (const dim of dimCols.slice(0, 2)) {
+    const grouped = aggregateDimensionExact(subRows, dim.name, primaryMetric?.name, qtyCol?.name);
+    if (grouped.length > 1) {
+      const topLines = grouped.slice(0, 10).map((item, idx) => {
+        const segs: string[] = [];
+        if (primaryMetric) segs.push(`${primaryMetric.name}=${formatIdNumber(item.primarySum)}`);
+        if (qtyCol) segs.push(`${qtyCol.name}=${formatIdNumber(item.qtySum)}`);
+        segs.push(`${item.count} transaksi`);
+        return `  ${idx + 1}. ${item.label}: ${segs.join(', ')}`;
+      });
+      parts.push(`Rekap ${dim.name} dalam filter (${scope.label}):\n${topLines.join('\n')}`);
+    }
+  }
+
+  if (dateCol) {
+    const timeLines = buildTimeBreakdownLines(subRows, dateCol.name, primaryMetric?.name, qtyCol?.name);
+    if (timeLines.length > 0) {
+      parts.push(timeLines.join('\n\n'));
+    }
+  }
+
+  return [
+    `HASIL FILTER KHUSUS SESUAI PERMINTAAN PENGGUNA (${scope.label} — ${subRows.length} baris dari ${dataset.rowCount} total):`,
+    `PENTING: Karena pengguna secara spesifik meminta subset "${scope.label}", WAJIB gunakan angka-angka dan rincian periode/harian di blok filter ini untuk menjawab dan membuat grafik! Jangan mencampuradukkan dengan total 1 bulan penuh kecuali saat diminta membandingkan.`,
+    parts.join('\n\n'),
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
 export function buildDatasetPromptContext(
   dataset: DatasetAnalysis,
   userPrompt = ''
@@ -925,6 +1356,12 @@ export function buildDatasetPromptContext(
   const qtyCol = pickQuantityColumn(dataset.columns, primaryMetric?.name);
   const dateCol = pickDateColumn(dataset.columns);
   const dimCols = pickDimensionColumns(dataset.columns);
+
+  const scope = resolveDatasetScope(dataset, userPrompt);
+  const isScopedSubset = (scope.dateFiltered || scope.categoryFiltered) && scope.rows.length < rows.length;
+  const scopedSection = isScopedSubset
+    ? buildSubsetSummarySection(dataset, scope, primaryMetric, qtyCol, dateCol, dimCols)
+    : '';
 
   const aggregationSections: string[] = [];
 
@@ -980,7 +1417,6 @@ export function buildDatasetPromptContext(
       );
     }
 
-    // If user asked specifically about quantity ranking ("paling laku" by qty), also show top by qty when different
     let qtyHeaderNote = '';
     if (qtyCol && primaryMetric) {
       const topByQty = [...grouped].sort((a, b) => b.qtySum - a.qtySum).slice(0, 5);
@@ -1036,6 +1472,7 @@ export function buildDatasetPromptContext(
     `KONTEKS DATASET AKTIF: "${dataset.name}"`,
     `Total baris penuh yang dihitung eksak: ${rows.length} (dari ${dataset.rowCount} baris di file), Total kolom: ${dataset.columns.length}`,
     `ATURAN AKURASI MUTLAK: Seluruh angka agregasi di bawah ini dihitung secara deterministik 100% akurat dari SELURUH ${rows.length} baris data. Gunakan angka-angka eksak di bawah ini apa adanya saat menjawab pertanyaan (total, rata-rata, ranking terlaris, rekap mingguan/bulanan, maupun JSON ilham-canvas). DILARANG KERAS menebak, membagi rata angka total antar item, membuang minggu terakhir (seperti Minggu 5 pada bulan 29-31 hari), atau menghitung ulang hanya dari 6 baris contoh di bawah.`,
+    scopedSection,
     `Ringkasan statistik kolom:\n${colLines.join('\n')}`,
     aggregationSections.length > 0
       ? `HASIL AGREGASI PENUH & BREAKDOWN EKSAK:\n${aggregationSections.join('\n\n')}`
@@ -1097,7 +1534,9 @@ export function reconcileChartWithDataset(
     return chart;
   }
 
-  const rows = dataset.allRows;
+  const scope = resolveDatasetScope(dataset, userPrompt, chart.datasetQuery);
+  const rows = scope.rows;
+  const isScopedSubset = scope.dateFiltered || scope.categoryFiltered;
   const dateCol = pickDateColumn(dataset.columns);
   const dimCols = pickDimensionColumns(dataset.columns);
   const chartText = [chart.title, chart.subtitle, chart.xLabel, chart.yLabel]
@@ -1144,14 +1583,16 @@ export function reconcileChartWithDataset(
   }
 
   // 2. Check if chart represents a time trend (weeks / months / days)
-  const looksWeekly = /\b(minggu|mingguan|mgg|weekly|week)\b/i.test(`${chartText} ${labelBlob}`);
+  const looksWeekly =
+    /\b(mingguan|per\s*(?:1\s*)?minggu|weekly)\b/i.test(`${chartText} ${labelBlob}`) ||
+    (!scope.dateFiltered && /\b(minggu|mgg|week)\b/i.test(`${chartText} ${labelBlob}`));
   const looksMonthly = /\b(bulan|bulanan|monthly|month|jan|feb|mar|apr|mei|jun|jul|agu|sep|okt|nov|des)\b/i.test(
     `${chartText} ${labelBlob}`
   );
   const looksDaily = /\b(hari|harian|tanggal|tgl|daily|day|\d{4}-\d{2}-\d{2})\b/i.test(
     `${chartText} ${labelBlob}`
   );
-  const promptAsksWeekly = /\b(minggu|mingguan|per minggu|weekly)\b/i.test(userPrompt);
+  const promptWantsMultiWeek = isMultiPeriodComparisonPrompt(userPrompt);
   const isTimeChart =
     Boolean(dateCol) &&
     bestDimScore < 8 &&
@@ -1159,7 +1600,13 @@ export function reconcileChartWithDataset(
       looksDaily ||
       (looksMonthly && !bestDim) ||
       /\b(tren|trend|periode|waktu)\b/i.test(chartText) ||
-      promptAsksWeekly);
+      promptWantsMultiWeek ||
+      scope.dateFiltered);
+
+  const scopeNote = isScopedSubset ? ` · ${scope.label}` : '';
+  const rowSuffix = isScopedSubset
+    ? ` (${rows.length.toLocaleString('id-ID')} baris)`
+    : ` dari seluruh ${rows.length.toLocaleString('id-ID')} baris data`;
 
   if (dateCol && isTimeChart && (metricCol || aggregation === 'count')) {
     const allowSerial = looksLikeDateColumnName(dateCol.name);
@@ -1173,18 +1620,23 @@ export function reconcileChartWithDataset(
           86_400_000
         : 0;
 
-    const granularity: TimeGranularity =
-      looksWeekly || promptAsksWeekly
-        ? 'week'
-        : looksMonthly && !looksDaily
-          ? 'month'
-          : looksDaily
-            ? 'day'
-            : spanDays > 120
-              ? 'month'
-              : spanDays > 16
-                ? 'week'
-                : 'day';
+    let granularity: TimeGranularity;
+    if (scope.preferredGranularity) {
+      granularity =
+        scope.dateFiltered && spanDays <= 14 && scope.preferredGranularity === 'week'
+          ? 'day'
+          : scope.preferredGranularity;
+    } else if (scope.dateFiltered && spanDays <= 14) {
+      granularity = 'day';
+    } else if (promptWantsMultiWeek || (looksWeekly && spanDays > 14)) {
+      granularity = 'week';
+    } else if (looksMonthly && !looksDaily && spanDays > 45) {
+      granularity = 'month';
+    } else if (looksDaily) {
+      granularity = 'day';
+    } else {
+      granularity = spanDays > 120 ? 'month' : spanDays > 16 ? 'week' : 'day';
+    }
 
     const valueColName = metricCol?.name ?? dateCol.name;
     const exactSeries = buildChartSeries(
@@ -1204,17 +1656,23 @@ export function reconcileChartWithDataset(
           : chart.unit || (qtyColMatchUnit(metricCol?.name) ? 'unit' : undefined);
       return {
         ...chart,
-        subtitle: `Agregasi ${periodWord.toLowerCase()} eksak dari ${rows.length.toLocaleString('id-ID')} baris data`,
+        subtitle: `Agregasi ${periodWord.toLowerCase()} eksak${scopeNote}${rowSuffix}`,
         chartType: chart.chartType === 'donut' ? 'bar' : chart.chartType,
-        xLabel: chart.xLabel || `${dateCol.name} (${periodWord})`,
+        xLabel:
+          scope.dateFiltered && granularity === 'day'
+            ? `${dateCol.name} (${periodWord})`
+            : chart.xLabel || `${dateCol.name} (${periodWord})`,
         yLabel: chart.yLabel || valueColName,
         unit: inferredUnit,
         data: exactSeries,
+        datasetQuery: scope.preferredGranularity
+          ? { ...chart.datasetQuery, granularity }
+          : chart.datasetQuery,
       };
     }
   }
 
-  // 3. Reconcile categorical dimension chart against full dataset
+  // 3. Reconcile categorical dimension chart against scoped dataset rows
   if (bestDim && (metricCol || aggregation === 'count')) {
     const valueColName = metricCol?.name ?? bestDim.name;
     const exactSeries = buildChartSeries(
@@ -1231,7 +1689,7 @@ export function reconcileChartWithDataset(
           : chart.unit || (qtyColMatchUnit(metricCol?.name) ? 'unit' : undefined);
       return {
         ...chart,
-        subtitle: `Dihitung eksak dari seluruh ${rows.length.toLocaleString('id-ID')} baris data`,
+        subtitle: `Dihitung eksak${scopeNote}${rowSuffix}`,
         xLabel: chart.xLabel || bestDim.name,
         yLabel: chart.yLabel || valueColName,
         unit: inferredUnit,
@@ -1256,7 +1714,7 @@ export function reconcileChartWithDataset(
       if (exactSeries.length > 0) {
         return {
           ...chart,
-          subtitle: `Dihitung eksak dari seluruh ${rows.length.toLocaleString('id-ID')} baris data`,
+          subtitle: `Dihitung eksak${scopeNote}${rowSuffix}`,
           xLabel: matchedByPrompt.name,
           yLabel: metricCol.name,
           unit: isMonetaryColumnName(metricCol.name) ? 'Rp' : chart.unit,
@@ -1280,6 +1738,9 @@ export function buildDatasetChartForPrompt(
 ): ChartSpec | undefined {
   if (!dataset || dataset.allRows.length === 0) return dataset?.recommendedChart;
 
+  const scope = resolveDatasetScope(dataset, userPrompt);
+  const rows = scope.rows;
+  const isScopedSubset = scope.dateFiltered || scope.categoryFiltered;
   const lower = userPrompt.toLowerCase();
   const primaryMetric = pickPrimaryMetricColumn(dataset.columns);
   const qtyCol = pickQuantityColumn(dataset.columns, primaryMetric?.name);
@@ -1294,13 +1755,56 @@ export function buildDatasetChartForPrompt(
     );
   const metricCol = prefersQty ? qtyCol : primaryMetric ?? qtyCol;
 
-  const wantsWeekly = /\b(minggu|mingguan|per minggu|weekly)\b/i.test(lower);
+  const wantsMultiWeek = isMultiPeriodComparisonPrompt(lower);
   const wantsMonthly = /\b(bulan|bulanan|per bulan|monthly)\b/i.test(lower);
   const wantsDaily = /\b(hari|harian|per hari|daily)\b/i.test(lower);
+  const matchedDim = dimCols.find((d) =>
+    normalizeColToken(lower).includes(normalizeColToken(d.name))
+  );
+  const asksDimRanking =
+    Boolean(matchedDim) ||
+    /\b(terlaris|paling\s+laku|peringkat|ranking|top\s*\d+)\b/i.test(lower);
 
-  if (dateCol && metricCol && (wantsWeekly || wantsMonthly || wantsDaily)) {
-    const granularity: TimeGranularity = wantsWeekly ? 'week' : wantsMonthly ? 'month' : 'day';
-    const data = buildChartSeries(dataset.allRows, dateCol.name, metricCol.name, 'sum', {
+  const scopeNote = isScopedSubset ? ` · ${scope.label}` : '';
+  const rowSuffix = isScopedSubset
+    ? ` (${rows.length.toLocaleString('id-ID')} baris)`
+    : ` dari ${rows.length.toLocaleString('id-ID')} baris data`;
+
+  if (
+    dateCol &&
+    metricCol &&
+    (wantsMultiWeek || wantsMonthly || wantsDaily || (scope.dateFiltered && !asksDimRanking) || scope.categoryFiltered)
+  ) {
+    const allowSerial = looksLikeDateColumnName(dateCol.name);
+    const parsedDates = rows
+      .map((r) => parseFlexibleDate(r[dateCol.name], allowSerial))
+      .filter((d): d is Date => d !== null);
+    const spanDays =
+      parsedDates.length >= 2
+        ? (Math.max(...parsedDates.map((d) => d.getTime())) -
+            Math.min(...parsedDates.map((d) => d.getTime()))) /
+          86_400_000
+        : 0;
+
+    const granularity: TimeGranularity =
+      scope.preferredGranularity ??
+      (scope.dateFiltered && spanDays <= 14
+        ? 'day'
+        : wantsMultiWeek
+          ? spanDays > 14
+            ? 'week'
+            : 'day'
+          : wantsMonthly && spanDays > 45
+            ? 'month'
+            : wantsDaily
+              ? 'day'
+              : spanDays > 120
+                ? 'month'
+                : spanDays > 16
+                  ? 'week'
+                  : 'day');
+
+    const data = buildChartSeries(rows, dateCol.name, metricCol.name, 'sum', {
       maxPoints: 14,
       timeGranularity: granularity,
     });
@@ -1308,33 +1812,39 @@ export function buildDatasetChartForPrompt(
       const periodLabel =
         granularity === 'week' ? 'Mingguan' : granularity === 'month' ? 'Bulanan' : 'Harian';
       return {
-        title: `Tren ${periodLabel} ${metricCol.name}`,
-        subtitle: `Agregasi ${periodLabel.toLowerCase()} eksak dari ${dataset.rowCount.toLocaleString('id-ID')} baris data`,
+        title: `Tren ${periodLabel} ${metricCol.name}${isScopedSubset ? ` (${scope.label})` : ''}`,
+        subtitle: `Agregasi ${periodLabel.toLowerCase()} eksak${scopeNote}${rowSuffix}`,
         chartType: data.length >= 7 ? 'area' : 'bar',
         xLabel: `${dateCol.name} (${periodLabel})`,
         yLabel: metricCol.name,
-        unit: isMonetaryColumnName(metricCol.name) ? 'Rp' : qtyColMatchUnit(metricCol.name) ? 'unit' : undefined,
+        unit: isMonetaryColumnName(metricCol.name)
+          ? 'Rp'
+          : qtyColMatchUnit(metricCol.name)
+            ? 'unit'
+            : undefined,
         data,
       };
     }
   }
 
-  const matchedDim = dimCols.find((d) =>
-    normalizeColToken(lower).includes(normalizeColToken(d.name))
-  );
-  if (matchedDim && metricCol) {
-    const data = buildChartSeries(dataset.allRows, matchedDim.name, metricCol.name, 'sum', {
+  const targetDim = matchedDim ?? (asksDimRanking ? dimCols[0] : undefined);
+  if (targetDim && metricCol) {
+    const data = buildChartSeries(rows, targetDim.name, metricCol.name, 'sum', {
       maxPoints: 12,
       sort: 'desc',
     });
     if (data.length > 0) {
       return {
-        title: `Peringkat ${metricCol.name} per ${matchedDim.name}`,
-        subtitle: `Dihitung eksak dari seluruh ${dataset.rowCount.toLocaleString('id-ID')} baris data`,
+        title: `Peringkat ${metricCol.name} per ${targetDim.name}${isScopedSubset ? ` (${scope.label})` : ''}`,
+        subtitle: `Dihitung eksak${scopeNote}${rowSuffix}`,
         chartType: 'bar',
-        xLabel: matchedDim.name,
+        xLabel: targetDim.name,
         yLabel: metricCol.name,
-        unit: isMonetaryColumnName(metricCol.name) ? 'Rp' : qtyColMatchUnit(metricCol.name) ? 'unit' : undefined,
+        unit: isMonetaryColumnName(metricCol.name)
+          ? 'Rp'
+          : qtyColMatchUnit(metricCol.name)
+            ? 'unit'
+            : undefined,
         data,
       };
     }

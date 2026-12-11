@@ -96,3 +96,42 @@ test('parseCanvasFromMarkdown extracts table and table_transform canvas blocks',
     value: 'Bandung',
   });
 });
+
+test('parseCanvasFromMarkdown preserves optional chart datasetQuery filter metadata', () => {
+  const input = [
+    'Berikut grafik penjualan khusus Minggu 1.',
+    '',
+    '```ilham-canvas',
+    JSON.stringify({
+      kind: 'chart',
+      title: 'Penjualan Minggu 1',
+      chart: {
+        title: 'Tren Harian Minggu 1',
+        chartType: 'bar',
+        unit: 'Rp',
+        datasetQuery: {
+          weekNumber: 1,
+          granularity: 'day',
+          filterColumn: 'menu',
+          filterValue: 'Kopi Aren',
+        },
+        data: [{ label: '01 Nov', value: 150000 }],
+      },
+    }),
+    '```',
+  ].join('\n');
+
+  const parsed = parseCanvasFromMarkdown(input);
+  assert.ok(parsed.canvas?.chart?.datasetQuery);
+  assert.deepEqual(parsed.canvas.chart.datasetQuery, {
+    dateFrom: undefined,
+    dateTo: undefined,
+    weekNumber: 1,
+    lastNDays: undefined,
+    firstNDays: undefined,
+    filterColumn: 'menu',
+    filterValue: 'Kopi Aren',
+    granularity: 'day',
+  });
+});
+

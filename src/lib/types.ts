@@ -13,6 +13,17 @@ export interface ChartDataPoint {
   secondaryValue?: number;
 }
 
+export interface ChartDatasetQuery {
+  dateFrom?: string;
+  dateTo?: string;
+  weekNumber?: number;
+  lastNDays?: number;
+  firstNDays?: number;
+  filterColumn?: string;
+  filterValue?: string;
+  granularity?: 'day' | 'week' | 'month';
+}
+
 export interface ChartSpec {
   title: string;
   subtitle?: string;
@@ -21,6 +32,7 @@ export interface ChartSpec {
   yLabel?: string;
   unit?: string;
   data: ChartDataPoint[];
+  datasetQuery?: ChartDatasetQuery;
 }
 
 export interface TableTransformSpec {

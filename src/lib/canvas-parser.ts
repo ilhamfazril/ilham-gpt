@@ -38,7 +38,40 @@ export function parseCanvasFromMarkdown(rawText: string): ParsedAssistantRespons
         })
         .filter((d) => d.label && Number.isFinite(d.value));
 
-      if (cleanData.length > 0) {
+      const rawQuery =
+        c.datasetQuery && typeof c.datasetQuery === 'object'
+          ? (c.datasetQuery as Record<string, unknown>)
+          : null;
+      const datasetQuery = rawQuery
+        ? {
+            dateFrom: typeof rawQuery.dateFrom === 'string' ? rawQuery.dateFrom.trim() : undefined,
+            dateTo: typeof rawQuery.dateTo === 'string' ? rawQuery.dateTo.trim() : undefined,
+            weekNumber:
+              typeof rawQuery.weekNumber === 'number' && Number.isFinite(rawQuery.weekNumber)
+                ? rawQuery.weekNumber
+                : undefined,
+            lastNDays:
+              typeof rawQuery.lastNDays === 'number' && Number.isFinite(rawQuery.lastNDays)
+                ? rawQuery.lastNDays
+                : undefined,
+            firstNDays:
+              typeof rawQuery.firstNDays === 'number' && Number.isFinite(rawQuery.firstNDays)
+                ? rawQuery.firstNDays
+                : undefined,
+            filterColumn:
+              typeof rawQuery.filterColumn === 'string' ? rawQuery.filterColumn.trim() : undefined,
+            filterValue:
+              typeof rawQuery.filterValue === 'string' ? rawQuery.filterValue.trim() : undefined,
+            granularity:
+              rawQuery.granularity === 'day' ||
+              rawQuery.granularity === 'week' ||
+              rawQuery.granularity === 'month'
+                ? (rawQuery.granularity as 'day' | 'week' | 'month')
+                : undefined,
+          }
+        : undefined;
+
+      if (cleanData.length > 0 || datasetQuery) {
         return {
           displayMarkdown,
           canvas: {
@@ -54,6 +87,7 @@ export function parseCanvasFromMarkdown(rawText: string): ParsedAssistantRespons
               yLabel: c.yLabel ? String(c.yLabel) : undefined,
               unit: c.unit ? String(c.unit) : undefined,
               data: cleanData,
+              datasetQuery,
             },
           },
         };
