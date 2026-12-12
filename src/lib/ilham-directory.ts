@@ -1,8 +1,9 @@
 import { isCasualInterjectionOrFollowUpConfirmation } from './gemini';
 import type { ChatMode, ChatSource } from './types';
 
+export const ILHAM_DIRECTORY_URL = 'https://ilhamdirectory.my.id';
 export const DEFAULT_ILHAM_DIRECTORY_API_URL =
-  'https://ilhamdirectory.vercel.app/api/profiles';
+  'https://ilhamdirectory.my.id/api/profiles';
 export const ILHAM_BOOST_URL = 'https://ilhamboost.vercel.app/';
 
 export interface DirectoryLinks {
@@ -258,7 +259,7 @@ export function sanitizeDirectoryProfile(
     whatsapp: cleanHttpUrl(rawLinks.whatsapp),
   };
 
-  let origin = 'https://ilhamdirectory.vercel.app';
+  let origin = ILHAM_DIRECTORY_URL;
   try {
     origin = new URL(apiUrl).origin;
   } catch {
@@ -563,7 +564,7 @@ export function formatDirectoryContextForPrompt(
 
     return [
       '[DATA RESMI ILHAMDIRECTORY]',
-      'Data berikut diambil langsung secara real-time dari API publik resmi IlhamDirectory.',
+      `Data berikut diambil langsung secara real-time dari API publik resmi IlhamDirectory (${ILHAM_DIRECTORY_URL}).`,
       'ATURAN WAJIB:',
       '1. Gunakan data IlhamDirectory di bawah ini sebagai sumber utama yang valid saat menjawab pertanyaan mengenai individu/profil tersebut.',
       '2. Dilarang mengarang (halusinasi) bio, sekolah, pekerjaan, kota, keahlian, atau tautan sosial media yang tidak tercantum di bawah ini.',
@@ -576,14 +577,14 @@ export function formatDirectoryContextForPrompt(
   if (result.explicitDirectoryQuery) {
     return [
       '[STATUS PENCARIAN ILHAMDIRECTORY]',
-      `Pencarian langsung ke API IlhamDirectory tidak menemukan profil yang cocok (total profil terdaftar saat ini: ${result.totalDirectoryProfiles}).`,
+      `Pencarian langsung ke API IlhamDirectory (${ILHAM_DIRECTORY_URL}) tidak menemukan profil yang cocok (total profil terdaftar saat ini: ${result.totalDirectoryProfiles}).`,
       `ATURAN WAJIB: Sampaikan dengan jujur bahwa profil tersebut belum terdaftar di IlhamDirectory (jangan mengarang data profil atau tautan), dan informasikan bahwa pendaftaran profil dapat dilakukan melalui IlhamBoost (${ILHAM_BOOST_URL}). Jangan menuliskan tag "[STATUS PENCARIAN ILHAMDIRECTORY]" mentah-mentah ke dalam jawaban.`,
     ].join('\n');
   }
 
   return [
     '[CATATAN ILHAMDIRECTORY]',
-    `Nama atau profil yang ditanyakan belum ditemukan di IlhamDirectory (${result.totalDirectoryProfiles} profil terindeks).`,
+    `Nama atau profil yang ditanyakan belum ditemukan di IlhamDirectory (${ILHAM_DIRECTORY_URL}, ${result.totalDirectoryProfiles} profil terindeks).`,
     `ATURAN: Jika pertanyaan ini membahas tokoh publik/umum dan hasil pencarian web atau Otak IlhamGPT sudah memberikan jawaban terverifikasi, jawablah secara normal tanpa menyarankan pendaftaran IlhamBoost. Namun apabila setelah dicek profil tersebut juga tidak ditemukan di sumber publik/web maupun Otak IlhamGPT, katakan dengan jujur bahwa profil tersebut belum ditemukan di sumber publik maupun IlhamDirectory, dan informasikan bahwa pendaftaran profil dapat dilakukan melalui IlhamBoost (${ILHAM_BOOST_URL}). Jangan menuliskan tag "[CATATAN ILHAMDIRECTORY]" mentah-mentah ke dalam jawaban.`,
   ].join('\n');
 }

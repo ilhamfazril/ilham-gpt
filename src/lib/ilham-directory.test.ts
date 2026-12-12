@@ -30,12 +30,16 @@ const SAMPLE_RAW_PROFILES = [
       linkedin: null,
       whatsapp: 'https://wa.me/6285795784423',
     },
-    profileUrl: 'https://ilhamdirectory.vercel.app/profil/rizky',
+    profileUrl: 'https://ilhamdirectory.my.id/profil/rizky',
     updatedAt: '2026-12-10T08:03:42.232Z',
   },
 ];
 
 test('resolveIlhamDirectoryApiUrl falls back safely and trims trailing slash', () => {
+  assert.equal(
+    DEFAULT_ILHAM_DIRECTORY_API_URL,
+    'https://ilhamdirectory.my.id/api/profiles'
+  );
   assert.equal(resolveIlhamDirectoryApiUrl(undefined), DEFAULT_ILHAM_DIRECTORY_API_URL);
   assert.equal(resolveIlhamDirectoryApiUrl('not-a-url'), DEFAULT_ILHAM_DIRECTORY_API_URL);
   assert.equal(
@@ -52,7 +56,7 @@ test('sanitizeDirectoryProfile strips huge avatarUrl and preserves clean profile
   assert.deepEqual(sanitized.aliases, ['Kiki']);
   assert.equal(sanitized.links.instagram, 'https://www.instagram.com/rizkyboy270');
   assert.equal(sanitized.links.github, null);
-  assert.equal(sanitized.profileUrl, 'https://ilhamdirectory.vercel.app/profil/rizky');
+  assert.equal(sanitized.profileUrl, 'https://ilhamdirectory.my.id/profil/rizky');
 });
 
 test('shouldConsultIlhamDirectory targets person/directory questions and skips coding or casual interjections', () => {
@@ -109,7 +113,7 @@ test('lookupIlhamDirectory runs targeted ?q first, falls back once to full list 
   assert.match(calls[0], /\?q=/);
   assert.equal(calls[1], DEFAULT_ILHAM_DIRECTORY_API_URL);
   assert.equal(result.matchedProfiles.length, 1);
-  assert.equal(result.sources[0]?.uri, 'https://ilhamdirectory.vercel.app/profil/rizky');
+  assert.equal(result.sources[0]?.uri, 'https://ilhamdirectory.my.id/profil/rizky');
   assert.equal(result.contextText.includes('data:image/webp;base64'), false);
   assert.match(result.contextText, /SMPN 16 Cimahi/);
   assert.match(result.contextText, /https:\/\/www\.instagram\.com\/rizkyboy270/);
