@@ -142,66 +142,98 @@ export default function TentangPage() {
               </a>
             </div>
 
-            <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <a
-                href={PLATFORM_INFO.portfolioUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="group flex min-h-[56px] items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 hover:border-[#1a73e8]/50 dark:border-[#3c4043] dark:bg-[#131314] dark:hover:border-[#8ab4f8]/60 transition-colors"
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <Globe className="h-4 w-4 shrink-0 text-[#1a73e8] dark:text-[#8ab4f8]" />
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-medium text-slate-500 dark:text-[#9aa0a6]">
-                      Website Portofolio
-                    </p>
-                    <p className="truncate text-sm font-medium text-[#1f1f1f] dark:text-[#e3e3e3]">
-                      {PLATFORM_INFO.portfolioLabel}
-                    </p>
+            <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="flex flex-col gap-3">
+                <a
+                  href={PLATFORM_INFO.portfolioUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="group flex min-h-[56px] items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 hover:border-[#1a73e8]/50 dark:border-[#3c4043] dark:bg-[#131314] dark:hover:border-[#8ab4f8]/60 transition-colors"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Globe className="h-4 w-4 shrink-0 text-[#1a73e8] dark:text-[#8ab4f8]" />
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-medium text-slate-500 dark:text-[#9aa0a6]">
+                        Website Portofolio
+                      </p>
+                      <p className="truncate text-sm font-medium text-[#1f1f1f] dark:text-[#e3e3e3]">
+                        {PLATFORM_INFO.portfolioLabel}
+                      </p>
+                    </div>
                   </div>
-                </div>
-                <ArrowUpRight className="h-4 w-4 shrink-0 text-slate-400 group-hover:text-[#1a73e8] dark:group-hover:text-[#8ab4f8] transition-colors" />
-              </a>
+                  <ArrowUpRight className="h-4 w-4 shrink-0 text-slate-400 group-hover:text-[#1a73e8] dark:group-hover:text-[#8ab4f8] transition-colors" />
+                </a>
 
-              <a
-                href={PLATFORM_INFO.whatsappUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="group flex min-h-[56px] items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 hover:border-[#1a73e8]/50 dark:border-[#3c4043] dark:bg-[#131314] dark:hover:border-[#8ab4f8]/60 transition-colors"
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <MessageCircle className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-medium text-slate-500 dark:text-[#9aa0a6]">
-                      WhatsApp Pembuat
-                    </p>
-                    <p className="truncate text-sm font-medium tabular-nums text-[#1f1f1f] dark:text-[#e3e3e3]">
-                      {PLATFORM_INFO.whatsappNumber}
-                    </p>
+                <a
+                  href={PLATFORM_INFO.whatsappUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="group flex min-h-[56px] items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 hover:border-[#1a73e8]/50 dark:border-[#3c4043] dark:bg-[#131314] dark:hover:border-[#8ab4f8]/60 transition-colors"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <MessageCircle className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-medium text-slate-500 dark:text-[#9aa0a6]">
+                        WhatsApp Pembuat
+                      </p>
+                      <p className="truncate text-sm font-medium tabular-nums text-[#1f1f1f] dark:text-[#e3e3e3]">
+                        {PLATFORM_INFO.whatsappNumber}
+                      </p>
+                    </div>
                   </div>
-                </div>
-                <ArrowUpRight className="h-4 w-4 shrink-0 text-slate-400 group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors" />
-              </a>
+                  <ArrowUpRight className="h-4 w-4 shrink-0 text-slate-400 group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors" />
+                </a>
+              </div>
 
-              <a
-                href={PLATFORM_INFO.instagramUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="group flex min-h-[56px] items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 hover:border-[#1a73e8]/50 dark:border-[#3c4043] dark:bg-[#131314] dark:hover:border-[#8ab4f8]/60 transition-colors"
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <Instagram className="h-4 w-4 shrink-0 text-pink-600 dark:text-pink-400" />
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-medium text-slate-500 dark:text-[#9aa0a6]">
-                      Instagram Pembuat
-                    </p>
-                    <p className="truncate text-sm font-medium text-[#1f1f1f] dark:text-[#e3e3e3]">
-                      {PLATFORM_INFO.instagramHandle}
-                    </p>
+              <div className="flex flex-col gap-3">
+                <a
+                  href={PLATFORM_INFO.instagramUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="group flex min-h-[56px] items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 hover:border-[#1a73e8]/50 dark:border-[#3c4043] dark:bg-[#131314] dark:hover:border-[#8ab4f8]/60 transition-colors"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Instagram className="h-4 w-4 shrink-0 text-pink-600 dark:text-pink-400" />
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-medium text-slate-500 dark:text-[#9aa0a6]">
+                        Instagram Pembuat
+                      </p>
+                      <p className="truncate text-sm font-medium text-[#1f1f1f] dark:text-[#e3e3e3]">
+                        {PLATFORM_INFO.instagramHandle}
+                      </p>
+                    </div>
                   </div>
-                </div>
-                <ArrowUpRight className="h-4 w-4 shrink-0 text-slate-400 group-hover:text-pink-600 dark:group-hover:text-pink-400 transition-colors" />
-              </a>
+                  <ArrowUpRight className="h-4 w-4 shrink-0 text-slate-400 group-hover:text-pink-600 dark:group-hover:text-pink-400 transition-colors" />
+                </a>
+
+                <a
+                  href={PLATFORM_INFO.tiktokUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="creator-tiktok-link"
+                  className="group flex min-h-[56px] items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 hover:border-[#1a73e8]/50 dark:border-[#3c4043] dark:bg-[#131314] dark:hover:border-[#8ab4f8]/60 transition-colors"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="currentColor"
+                      aria-hidden="true"
+                      className="h-4 w-4 shrink-0 text-[#1f1f1f] dark:text-white"
+                    >
+                      <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-2.88 2.5 2.89 2.89 0 0 1-2.89-2.89 2.89 2.89 0 0 1 2.89-2.89c.28 0 .54.04.79.1V9.01a6.27 6.27 0 0 0-.79-.05 6.34 6.34 0 0 0-6.34 6.34 6.34 6.34 0 0 0 6.34 6.34 6.34 6.34 0 0 0 6.33-6.34V8.69a8.18 8.18 0 0 0 4.78 1.52V6.76a4.85 4.85 0 0 1-1.01-.07Z" />
+                    </svg>
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-medium text-slate-500 dark:text-[#9aa0a6]">
+                        TikTok Pembuat
+                      </p>
+                      <p className="truncate text-sm font-medium text-[#1f1f1f] dark:text-[#e3e3e3]">
+                        {PLATFORM_INFO.tiktokHandle}
+                      </p>
+                    </div>
+                  </div>
+                  <ArrowUpRight className="h-4 w-4 shrink-0 text-slate-400 group-hover:text-[#1f1f1f] dark:group-hover:text-white transition-colors" />
+                </a>
+              </div>
             </div>
           </div>
         </section>

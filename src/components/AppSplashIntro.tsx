@@ -3,7 +3,8 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { cleanUrlQueryParams, lockDocumentScroll } from '@/lib/pwa-utils';
-import { IlhamBrandMark } from './IlhamBrandMark';
+
+const BRAND_ARTWORK_SRC = '/assets/aistudio/1798639399114_56fcf9cb.jpg';
 
 interface AppSplashIntroProps {
   visible: boolean;
@@ -28,11 +29,11 @@ export function AppSplashIntro({ visible, onComplete }: AppSplashIntroProps) {
 
     if (reducedMotion) {
       setPhase('reveal');
-      const fadeTimer = window.setTimeout(() => setPhase('fade'), 220);
+      const fadeTimer = window.setTimeout(() => setPhase('fade'), 260);
       const doneTimer = window.setTimeout(() => {
         cleanUrlQueryParams(['splash']);
         onComplete();
-      }, 420);
+      }, 480);
       return () => {
         window.clearTimeout(fadeTimer);
         window.clearTimeout(doneTimer);
@@ -41,12 +42,12 @@ export function AppSplashIntro({ visible, onComplete }: AppSplashIntroProps) {
     }
 
     setPhase('intro');
-    const revealTimer = window.setTimeout(() => setPhase('reveal'), 360);
-    const fadeTimer = window.setTimeout(() => setPhase('fade'), 1420);
+    const revealTimer = window.setTimeout(() => setPhase('reveal'), 180);
+    const fadeTimer = window.setTimeout(() => setPhase('fade'), 1600);
     const doneTimer = window.setTimeout(() => {
       cleanUrlQueryParams(['splash']);
       onComplete();
-    }, 1820);
+    }, 2000);
 
     return () => {
       window.clearTimeout(revealTimer);
@@ -63,46 +64,47 @@ export function AppSplashIntro({ visible, onComplete }: AppSplashIntroProps) {
       role="status"
       aria-label="IlhamGPT"
       data-testid="app-splash-intro"
-      className={`fixed inset-0 z-[210] flex items-center justify-center overflow-hidden overscroll-none touch-none bg-white dark:bg-[#020612] transition-opacity duration-[380ms] ease-out ${
+      className={`fixed inset-0 z-[210] flex items-center justify-center overflow-hidden overscroll-none touch-none bg-[#020411] transition-opacity duration-[400ms] ease-out ${
         phase === 'fade' ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
     >
-      <div className="relative flex items-center justify-center select-none px-6">
-        {/* Soft radial brand glow behind mark — strictly circular blurred glow, never a box or sheen */}
+      <div className="relative flex w-full max-w-[360px] items-center justify-center px-2 select-none sm:max-w-[540px] md:max-w-[640px]">
+        {/* Animated brand artwork dissolving seamlessly into #020411 */}
         <div
-          aria-hidden="true"
-          className={`pointer-events-none absolute h-40 w-40 rounded-full bg-[#3b82f6]/18 blur-3xl transition-all duration-700 ease-out dark:bg-[#38bdf8]/22 ${
-            phase === 'intro' ? 'scale-75 opacity-60' : 'scale-110 opacity-100 -translate-x-10'
+          className={`relative w-full aspect-[2636/1472] transition-[transform,opacity,clip-path] duration-[850ms] ease-[cubic-bezier(0.16,1,0.3,1)] ${
+            phase === 'intro'
+              ? 'scale-[0.9] opacity-0'
+              : phase === 'reveal'
+                ? 'scale-100 opacity-100'
+                : 'scale-[1.03] opacity-100'
           }`}
-        />
-
-        <div className="relative flex items-center gap-2.5 sm:gap-3">
-          {/* Mark: starts centered, glides smoothly left to reveal wordmark */}
-          <div
-            className={`relative z-10 shrink-0 transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-              phase === 'intro'
-                ? 'translate-x-[76px] scale-95 sm:translate-x-[92px]'
-                : 'translate-x-0 scale-100'
-            }`}
-          >
-            <IlhamBrandMark className="h-14 w-14 sm:h-16 sm:w-16 drop-shadow-[0_0_16px_rgba(56,189,248,0.28)]" />
-          </div>
-
-          {/* Wordmark: revealed cleanly left-to-right via clipPath */}
-          <div
-            className="overflow-visible transition-[clip-path,opacity] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]"
+          style={{
+            clipPath: phase === 'intro' ? 'inset(0 58% 0 0)' : 'inset(0 0% 0 0)',
+          }}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={BRAND_ARTWORK_SRC}
+            alt="IlhamGPT – AI Assistant"
+            draggable={false}
+            decoding="sync"
+            loading="eager"
+            className="h-full w-full object-contain pointer-events-none mix-blend-lighten"
             style={{
-              clipPath: phase === 'intro' ? 'inset(0 100% 0 0)' : 'inset(0 0% 0 0)',
-              opacity: phase === 'intro' ? 0 : 1,
+              WebkitMaskImage:
+                'radial-gradient(ellipse 76% 72% at 50% 50%, #000 38%, rgba(0,0,0,0.6) 62%, transparent 94%)',
+              maskImage:
+                'radial-gradient(ellipse 76% 72% at 50% 50%, #000 38%, rgba(0,0,0,0.6) 62%, transparent 94%)',
             }}
-          >
-            <span className="block whitespace-nowrap font-display text-3xl font-bold tracking-tight text-[#1f1f1f] sm:text-4xl dark:text-white">
-              Ilham
-              <span className="bg-gradient-to-r from-[#1a73e8] to-[#8b5cf6] bg-clip-text text-transparent dark:from-[#38bdf8] dark:to-[#c084fc]">
-                GPT
-              </span>
-            </span>
-          </div>
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(ellipse 74% 70% at 50% 50%, transparent 48%, #020411 96%)',
+            }}
+          />
         </div>
       </div>
     </div>,

@@ -9,6 +9,8 @@ export interface PlatformDeveloperInfo {
   whatsappUrl: string;
   instagramHandle: string;
   instagramUrl: string;
+  tiktokHandle: string;
+  tiktokUrl: string;
 }
 
 export function normalizeExternalUrl(rawUrl: string): string {
@@ -49,6 +51,29 @@ export function buildCleanInstagramUrl(rawUrlOrHandle: string): string {
   return `https://www.instagram.com/${handle}`;
 }
 
+export function extractTikTokHandle(rawUrlOrHandle: string): string {
+  const trimmed = rawUrlOrHandle.trim();
+  if (!trimmed) return '@tiktok';
+  if (!trimmed.includes('/')) {
+    return `@${trimmed.replace(/^@+/, '')}`;
+  }
+  try {
+    const url = new URL(normalizeExternalUrl(trimmed));
+    const segment = url.pathname.split('/').filter(Boolean)[0];
+    if (segment) {
+      return `@${segment.replace(/^@+/, '')}`;
+    }
+  } catch {
+    // Fall back to plain string cleanup
+  }
+  return `@${trimmed.replace(/^@+/, '')}`;
+}
+
+export function buildCleanTikTokUrl(rawUrlOrHandle: string): string {
+  const handle = extractTikTokHandle(rawUrlOrHandle).replace(/^@+/, '');
+  return `https://www.tiktok.com/@${handle}`;
+}
+
 export const PLATFORM_INFO: PlatformDeveloperInfo = {
   appName: 'IlhamGPT',
   version: '1.0',
@@ -60,4 +85,6 @@ export const PLATFORM_INFO: PlatformDeveloperInfo = {
   whatsappUrl: buildWhatsAppHref('+62-896-0242-1065'),
   instagramHandle: extractInstagramHandle('https://www.instagram.com/itzz.hamzzz'),
   instagramUrl: buildCleanInstagramUrl('https://www.instagram.com/itzz.hamzzz'),
+  tiktokHandle: extractTikTokHandle('@ilham.dev'),
+  tiktokUrl: buildCleanTikTokUrl('@ilham.dev'),
 };

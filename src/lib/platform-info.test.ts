@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildCleanInstagramUrl,
+  buildCleanTikTokUrl,
   buildWhatsAppHref,
   extractInstagramHandle,
+  extractTikTokHandle,
   normalizeExternalUrl,
   PLATFORM_INFO,
 } from './platform-info';
@@ -25,6 +27,12 @@ test('Instagram helpers strip tracking parameters and format clean handle + URL'
   assert.equal(buildCleanInstagramUrl(raw), 'https://www.instagram.com/itzz.hamzzz');
 });
 
+test('TikTok helpers format clean handle + profile URL', () => {
+  assert.equal(extractTikTokHandle('@ilham.dev'), '@ilham.dev');
+  assert.equal(extractTikTokHandle('https://www.tiktok.com/@ilham.dev?lang=id'), '@ilham.dev');
+  assert.equal(buildCleanTikTokUrl('@ilham.dev'), 'https://www.tiktok.com/@ilham.dev');
+});
+
 test('PLATFORM_INFO exposes required v1.0 release and creator details', () => {
   assert.equal(PLATFORM_INFO.version, '1.0');
   assert.equal(PLATFORM_INFO.creatorName, 'Ilham Fazril');
@@ -32,4 +40,6 @@ test('PLATFORM_INFO exposes required v1.0 release and creator details', () => {
   assert.equal(PLATFORM_INFO.portfolioUrl, 'https://www.ilhamfazril.my.id/');
   assert.equal(PLATFORM_INFO.whatsappUrl, 'https://wa.me/6289602421065');
   assert.equal(PLATFORM_INFO.instagramUrl, 'https://www.instagram.com/itzz.hamzzz');
+  assert.equal(PLATFORM_INFO.tiktokHandle, '@ilham.dev');
+  assert.equal(PLATFORM_INFO.tiktokUrl, 'https://www.tiktok.com/@ilham.dev');
 });

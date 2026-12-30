@@ -1,6 +1,6 @@
 /* IlhamGPT Silent Auto-Update Service Worker */
 const CACHE_PREFIX = 'ilhamgpt-cache-';
-const STATIC_CACHE = `${CACHE_PREFIX}static-v1`;
+const STATIC_CACHE = `${CACHE_PREFIX}static-v2`;
 const ECOSYSTEM_CACHE = `${CACHE_PREFIX}ecosystem-v1`;
 const FONTS_CACHE = `${CACHE_PREFIX}fonts-v1`;
 const ALLOWED_CACHES = new Set([STATIC_CACHE, ECOSYSTEM_CACHE, FONTS_CACHE]);
@@ -10,6 +10,7 @@ const PRECACHE_URLS = [
   '/icon-512.png',
   '/icon-maskable-512.png',
   '/apple-touch-icon.png',
+  '/assets/aistudio/1798639399114_56fcf9cb.jpg',
 ];
 
 self.addEventListener('install', (event) => {
@@ -115,12 +116,13 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // CacheFirst for app icons only (safe static assets)
+  // CacheFirst for app icons and brand splash/welcome artwork (safe static assets)
   if (
     url.origin === self.location.origin &&
-    /^\/(icon-192\.png|icon-512\.png|icon-maskable-512\.png|apple-touch-icon\.png|favicon.*\.png)$/.test(
+    (/^\/(icon-192\.png|icon-512\.png|icon-maskable-512\.png|apple-touch-icon\.png|favicon.*\.png)$/.test(
       url.pathname
-    )
+    ) ||
+      url.pathname === '/assets/aistudio/1798639399114_56fcf9cb.jpg')
   ) {
     event.respondWith(cacheFirst(request, STATIC_CACHE));
   }
