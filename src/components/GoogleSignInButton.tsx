@@ -14,6 +14,8 @@ import {
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { PwaInstallButton } from './PwaInstallButton';
+import { usePwa } from './PwaProvider';
 
 export type AccountSyncMode = 'cloud' | 'local' | 'checking';
 
@@ -40,6 +42,7 @@ export function GoogleSignInButton({
   onSignOut,
   onToggleTheme,
 }: GoogleSignInButtonProps) {
+  const { installStatus } = usePwa();
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [mounted, setMounted] = useState(false);
@@ -229,21 +232,37 @@ export function GoogleSignInButton({
                   </div>
                 )}
 
-                {onToggleTheme && (
+                {(onToggleTheme || installStatus !== 'hidden') && (
                   <div className="mt-2 overflow-hidden rounded-2xl bg-white shadow-xs dark:bg-[#1e1f20]">
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => onToggleTheme()}
-                      className="flex min-h-[44px] w-full items-center gap-3 px-4 py-2.5 text-left text-xs font-medium text-[#1f1f1f] hover:bg-slate-50 dark:text-[#e3e3e3] dark:hover:bg-[#282a2c] transition-colors"
-                    >
-                      {isDark ? (
-                        <Sun className="h-4 w-4 text-slate-500 dark:text-[#9aa0a6]" />
-                      ) : (
-                        <Moon className="h-4 w-4 text-slate-500" />
-                      )}
-                      <span>{isDark ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}</span>
-                    </button>
+                    {onToggleTheme && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => onToggleTheme()}
+                        className="flex min-h-[44px] w-full items-center gap-3 px-4 py-2.5 text-left text-xs font-medium text-[#1f1f1f] hover:bg-slate-50 dark:text-[#e3e3e3] dark:hover:bg-[#282a2c] transition-colors"
+                      >
+                        {isDark ? (
+                          <Sun className="h-4 w-4 text-slate-500 dark:text-[#9aa0a6]" />
+                        ) : (
+                          <Moon className="h-4 w-4 text-slate-500" />
+                        )}
+                        <span>{isDark ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}</span>
+                      </button>
+                    )}
+                    {installStatus !== 'hidden' && (
+                      <div
+                        className={
+                          onToggleTheme
+                            ? 'border-t border-slate-100 dark:border-[#2e3033]'
+                            : undefined
+                        }
+                      >
+                        <PwaInstallButton
+                          variant="account"
+                          onAfterClick={() => setMenuOpen(false)}
+                        />
+                      </div>
+                    )}
                   </div>
                 )}
 

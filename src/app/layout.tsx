@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { DM_Sans, JetBrains_Mono, Plus_Jakarta_Sans } from 'next/font/google';
+import { PwaProvider } from '@/components/PwaProvider';
 import {
   extractGoogleVerificationCode,
   resolvePublicSiteUrl,
@@ -10,6 +11,7 @@ export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   interactiveWidget: 'resizes-content',
+  themeColor: '#020612',
 };
 
 const plusJakartaSans = Plus_Jakarta_Sans({
@@ -60,6 +62,11 @@ export const metadata: Metadata = {
     canonical: '/',
   },
   manifest: '/manifest.webmanifest',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'IlhamGPT',
+  },
   icons: {
     icon: [
       { url: '/favicon.ico', sizes: 'any' },
@@ -163,7 +170,7 @@ export default function RootLayout({
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdData) }}
         />
-        {children}
+        <PwaProvider>{children}</PwaProvider>
       </body>
     </html>
   );

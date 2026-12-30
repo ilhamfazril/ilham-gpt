@@ -2,6 +2,7 @@ import { ArrowUpRight, Calendar, Globe, Instagram, MessageCircle, User } from 'l
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { PublicPageFooter, PublicPageHeader } from '@/components/PublicPageHeader';
+import { PwaInstallButton } from '@/components/PwaInstallButton';
 import { PLATFORM_INFO } from '@/lib/platform-info';
 
 export const metadata: Metadata = {
@@ -204,6 +205,8 @@ export default function TentangPage() {
             </div>
           </div>
         </section>
+
+        <PwaInstallButton variant="about" />
 
         {/* Quiet bottom callout */}
         <div className="mt-2 flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 pt-10 dark:border-[#2e3033]">

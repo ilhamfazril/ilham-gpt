@@ -78,7 +78,10 @@ import type {
   ReasoningDepth,
 } from '@/lib/types';
 import { ChatMessageList } from './ChatMessageList';
+import { EcosystemMenu } from './EcosystemMenu';
 import { type AccountSyncMode, GoogleSignInButton } from './GoogleSignInButton';
+import { PwaInstallButton } from './PwaInstallButton';
+import { usePwa } from './PwaProvider';
 
 const CanvasPanel = dynamic(
   () => import('./CanvasPanel').then((mod) => mod.CanvasPanel),
@@ -124,6 +127,7 @@ const MODE_LABELS: Record<ChatMode, string> = {
 };
 
 export function IlhamWorkspace() {
+  const { registerAuthState } = usePwa();
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
 
@@ -429,7 +433,7 @@ export function IlhamWorkspace() {
     };
   }, [syncFromCloudSql]);
 
-  const handleSignIn = async () => {
+  const handleSignIn = useCallback(async () => {
     setAuthLoading(true);
     try {
       const [{ signInWithPopup }, { getFirebaseClient }] = await Promise.all([
@@ -446,7 +450,16 @@ export function IlhamWorkspace() {
     } finally {
       setAuthLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    registerAuthState({
+      loggedIn: Boolean(user),
+      authReady: true,
+      signIn: handleSignIn,
+      signingIn: authLoading,
+    });
+  }, [registerAuthState, user, authLoading, handleSignIn]);
 
   const handleSignOut = async () => {
     try {
@@ -1858,6 +1871,11 @@ export function IlhamWorkspace() {
           <span>{isDark ? 'Mode Terang' : 'Mode Gelap'}</span>
         </button>
 
+        <PwaInstallButton
+          variant="sidebar"
+          onAfterClick={() => setMobileSidebarOpen(false)}
+        />
+
         <div className="flex items-center gap-2.5 px-2.5 pt-2 text-xs text-slate-500 dark:text-[#9aa0a6]">
           <a href="/fitur" className="hover:underline">
             Fitur
@@ -1945,7 +1963,7 @@ export function IlhamWorkspace() {
               )}
             </div>
 
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div className="flex items-center gap-1 sm:gap-2 shrink-0">
               {activeMessages.length > 0 && (
                 <button
                   type="button"
@@ -1977,9 +1995,13 @@ export function IlhamWorkspace() {
                     ) : (
                       <PanelRightOpen className="h-3.5 w-3.5 text-[#1a73e8] dark:text-[#8ab4f8]" />
                     )}
-                    <span>{canvasOpen ? 'Tutup Canvas' : 'Buka Canvas'}</span>
+                    <span className="hidden min-[400px]:inline">
+                      {canvasOpen ? 'Tutup Canvas' : 'Buka Canvas'}
+                    </span>
                   </button>
                 )}
+
+              <EcosystemMenu />
 
               <GoogleSignInButton
                 user={user}
