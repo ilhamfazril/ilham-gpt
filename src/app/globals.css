@@ -29,6 +29,16 @@
     background-color: #131314;
     color: #e3e3e3;
   }
+
+  html[data-splash-boot="1"],
+  html[data-splash-boot="1"] body {
+    background-color: #020411 !important;
+    overflow: hidden !important;
+  }
+
+  html[data-splash-boot="1"] #ilham-app-shell {
+    visibility: hidden !important;
+  }
 }
 
 .tabular-nums {

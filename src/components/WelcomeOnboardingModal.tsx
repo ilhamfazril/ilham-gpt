@@ -79,12 +79,12 @@ export function WelcomeOnboardingModal({
               draggable={false}
               decoding="sync"
               loading="eager"
-              className="h-full w-full object-contain pointer-events-none select-none mix-blend-lighten"
+              className="h-full w-full object-contain pointer-events-none select-none"
               style={{
                 WebkitMaskImage:
-                  'radial-gradient(ellipse 76% 72% at 50% 50%, #000 38%, rgba(0,0,0,0.6) 62%, transparent 94%)',
+                  'radial-gradient(ellipse 76% 72% at 50% 50%, #000 42%, rgba(0,0,0,0.65) 64%, transparent 96%)',
                 maskImage:
-                  'radial-gradient(ellipse 76% 72% at 50% 50%, #000 38%, rgba(0,0,0,0.6) 62%, transparent 94%)',
+                  'radial-gradient(ellipse 76% 72% at 50% 50%, #000 42%, rgba(0,0,0,0.65) 64%, transparent 96%)',
               }}
             />
             <div

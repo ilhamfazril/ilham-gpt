@@ -151,6 +151,24 @@ const themeInitScript = `
 })();
 `;
 
+const splashInitScript = `
+(function() {
+  try {
+    var params = new URLSearchParams(window.location.search);
+    if (params.get('autostart') === '1') return;
+    var nav = performance.getEntriesByType ? performance.getEntriesByType('navigation') : [];
+    var isReload = nav.length > 0 && nav[0] && nav[0].type === 'reload';
+    if (isReload) return;
+    var forceSplash = params.get('splash') === '1';
+    var standalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+    var alreadyShown = sessionStorage.getItem('ilhamgpt_splash_shown_v1') === '1';
+    if (forceSplash || (standalone && !alreadyShown)) {
+      document.documentElement.dataset.splashBoot = '1';
+    }
+  } catch (e) {}
+})();
+`;
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -163,7 +181,13 @@ export default function RootLayout({
       className={`${plusJakartaSans.variable} ${dmSans.variable} ${jetbrainsMono.variable}`}
     >
       <head>
+        <link
+          rel="preload"
+          as="image"
+          href="/assets/aistudio/1798639399114_56fcf9cb.jpg"
+        />
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+        <script dangerouslySetInnerHTML={{ __html: splashInitScript }} />
       </head>
       <body className="min-h-screen antialiased selection:bg-[#1a73e8]/20 selection:text-[#1a73e8] dark:selection:bg-[#8ab4f8]/20 dark:selection:text-[#8ab4f8]">
         <script

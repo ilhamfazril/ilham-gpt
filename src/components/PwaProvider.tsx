@@ -100,6 +100,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
   const [guideModalOpen, setGuideModalOpen] = useState(false);
 
   const [showSplash, setShowSplash] = useState(false);
+  const [splashFading, setSplashFading] = useState(false);
   const [splashDone, setSplashDone] = useState(false);
   const [welcomeEligible, setWelcomeEligible] = useState(false);
   const [welcomeDismissed, setWelcomeDismissed] = useState(false);
@@ -173,6 +174,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
       }
       setShowSplash(true);
     } else {
+      delete document.documentElement.dataset.splashBoot;
       setSplashDone(true);
     }
 
@@ -269,8 +271,14 @@ export function PwaProvider({ children }: { children: ReactNode }) {
     cleanUrlQueryParams(['welcome', 'splash']);
   }, []);
 
+  const handleSplashFadeStart = useCallback(() => {
+    setSplashFading(true);
+  }, []);
+
   const handleSplashComplete = useCallback(() => {
+    delete document.documentElement.dataset.splashBoot;
     setShowSplash(false);
+    setSplashFading(false);
     setSplashDone(true);
   }, []);
 
@@ -359,10 +367,12 @@ export function PwaProvider({ children }: { children: ReactNode }) {
 
   const showWelcome =
     mounted &&
-    splashDone &&
+    (splashDone || splashFading) &&
     welcomeEligible &&
     !welcomeDismissed &&
     !(authLoggedIn && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('welcome') !== '1');
+
+  const hideAppShell = showWelcome || (showSplash && !splashFading);
 
   const value = useMemo<PwaContextValue>(
     () => ({
@@ -392,13 +402,18 @@ export function PwaProvider({ children }: { children: ReactNode }) {
   return (
     <PwaContext.Provider value={value}>
       <div
-        className={showWelcome || showSplash ? 'invisible pointer-events-none' : undefined}
-        aria-hidden={showWelcome || showSplash ? true : undefined}
+        id="ilham-app-shell"
+        className={hideAppShell ? 'invisible pointer-events-none' : undefined}
+        aria-hidden={hideAppShell ? true : undefined}
       >
         {children}
       </div>
 
-      <AppSplashIntro visible={showSplash} onComplete={handleSplashComplete} />
+      <AppSplashIntro
+        visible={showSplash}
+        onFadeStart={handleSplashFadeStart}
+        onComplete={handleSplashComplete}
+      />
 
       <WelcomeOnboardingModal
         visible={showWelcome}
